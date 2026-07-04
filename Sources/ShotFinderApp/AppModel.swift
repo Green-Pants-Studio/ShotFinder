@@ -163,6 +163,15 @@ final class AppModel: ObservableObject {
         isSearching = false
     }
 
+    /// Whether to show a per-item source tag. Only meaningful once there is more than one source;
+    /// with a single folder every tag would say the same thing.
+    var showsSourceTags: Bool { sources.sources.count > 1 }
+
+    /// The short display name for a source path, for tags on cards and rows.
+    func sourceName(for path: String) -> String {
+        (path as NSString).lastPathComponent
+    }
+
     // MARK: - Tiered results for the UI
 
     /// Hits whose text contains the query. Shown first, under an "Exact matches" header.

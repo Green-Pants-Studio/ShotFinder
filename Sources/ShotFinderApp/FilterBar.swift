@@ -11,6 +11,9 @@ struct FilterBar: View {
             datePicker
             uiModePicker
             colorPicker
+            if model.sources.sources.filter({ $0.isEnabled }).count > 1 {
+                sourcePicker
+            }
             Spacer()
             if !model.filters.isEmpty {
                 Button("Clear") { model.filters = SearchFilters() }
@@ -119,6 +122,39 @@ struct FilterBar: View {
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
+    }
+
+    // MARK: - Source
+
+    private var sourcePicker: some View {
+        Menu {
+            Button {
+                model.filters.source = nil
+            } label: {
+                Label("All sources", systemImage: model.filters.source == nil ? "checkmark" : "")
+            }
+            Divider()
+            ForEach(model.sources.sources.filter { $0.isEnabled }) { source in
+                Button {
+                    model.filters.source = source.url.path
+                } label: {
+                    Label(source.displayName, systemImage: model.filters.source == source.url.path ? "checkmark" : "")
+                }
+            }
+        } label: {
+            filterChip(
+                icon: "folder",
+                text: sourceLabel,
+                active: model.filters.source != nil
+            )
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+    }
+
+    private var sourceLabel: String {
+        guard let path = model.filters.source else { return "Source" }
+        return model.sources.sources.first { $0.url.path == path }?.displayName ?? "Source"
     }
 
     // MARK: - Shared chip

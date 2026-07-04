@@ -93,13 +93,20 @@ struct ResultCard: View {
         return hovering ? Color.accentColor.opacity(0.6) : Color.black.opacity(0.08)
     }
 
+    /// A shot is "portrait" when notably taller than wide, i.e. a phone screenshot. Those are
+    /// shown fit (whole image, letterboxed) rather than fill, so they are not ugly-cropped.
+    private var isPortrait: Bool {
+        let w = hit.screenshot.width, h = hit.screenshot.height
+        return w > 0 && h > 0 && Double(h) / Double(w) > 1.3
+    }
+
     private var thumbnailView: some View {
         ZStack {
             Rectangle().fill(Color(nsColor: .windowBackgroundColor))
             if let thumbnail {
                 Image(nsImage: thumbnail)
                     .resizable()
-                    .aspectRatio(contentMode: .fill)
+                    .aspectRatio(contentMode: isPortrait ? .fit : .fill)
             } else {
                 ProgressView().controlSize(.small)
             }
@@ -137,6 +144,15 @@ struct ResultCard: View {
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+            }
+            if model.showsSourceTags {
+                Text(model.sourceName(for: hit.screenshot.source))
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1)
+                    .background(Color.secondary.opacity(0.12))
+                    .clipShape(Capsule())
             }
         }
         .padding(.horizontal, 10)
