@@ -1,0 +1,143 @@
+import SwiftUI
+import ShotFinderEngine
+
+/// A dense, scannable list view of results: one row per screenshot with a small thumbnail, the
+/// date, the smart snippet, and match badges in aligned columns. Built for skimming many hits
+/// fast, the complement to the visual grid.
+struct ResultsList: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                if !model.exactHits.isEmpty {
+                    section(title: "Exact matches", count: model.exactHits.count, hits: model.exactHits)
+                }
+                if !model.relatedHits.isEmpty {
+                    section(title: "Related", count: model.relatedHits.count, hits: model.relatedHits)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+        }
+    }
+
+    private func section(title: String, count: Int, hits: [SearchHit]) -> some View {
+        Section {
+            ForEach(hits) { hit in
+                ResultRow(hit: hit)
+                Divider().opacity(0.4)
+            }
+        } header: {
+            HStack(spacing: 6) {
+                Text(title).font(.system(size: 12, weight: .semibold))
+                Text("\(count)")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1)
+                    .background(Color.secondary.opacity(0.15))
+                    .clipShape(Capsule())
+                Spacer()
+            }
+            .padding(.vertical, 6)
+            .background(.regularMaterial)
+        }
+    }
+}
+
+private struct ResultRow: View {
+    let hit: SearchHit
+    @EnvironmentObject var model: AppModel
+    @ObservedObject private var thumbnails = ThumbnailLoader.shared
+    @State private var hovering = false
+
+    private var isSelected: Bool { model.isSelected(hit) }
+
+    private var snippet: String {
+        SnippetExtractor.snippet(from: hit.screenshot.ocrText, query: model.query)
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            thumbnail
+            VStack(alignment: .leading, spacing: 2) {
+                Text(snippet.isEmpty ? "No readable text" : snippet)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(snippet.isEmpty ? .secondary : .primary)
+                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(dateText)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                    if hit.screenshot.signals.contains("dark-ui") {
+                        tag("Dark")
+                    } else if hit.screenshot.signals.contains("light-ui") {
+                        tag("Light")
+                    }
+                }
+            }
+            Spacer(minLength: 8)
+            matchBadge
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: 8)
+                .fill(isSelected ? Color.accentColor.opacity(0.14) : (hovering ? Color.primary.opacity(0.05) : .clear))
+        )
+        .contentShape(Rectangle())
+        .overlay(
+            MultiFileDragHandle(
+                urlsProvider: { model.dragURLs(startingFrom: hit) },
+                onClick: { additive in model.handleClick(hit, additive: additive) },
+                onDoubleClick: { model.open(hit) }
+            )
+        )
+        .onHover { hovering = $0 }
+        .contextMenu {
+            Button("Open") { model.open(hit) }
+            Button("Reveal in Finder") { model.reveal(hit) }
+        }
+        .help(hit.screenshot.filename)
+    }
+
+    private var thumbnail: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 5).fill(Color(nsColor: .windowBackgroundColor))
+            if let image = thumbnails.thumbnail(for: hit.screenshot.path) {
+                Image(nsImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+            }
+        }
+        .frame(width: 64, height: 40)
+        .clipShape(RoundedRectangle(cornerRadius: 5))
+        .overlay(
+            RoundedRectangle(cornerRadius: 5).stroke(Color.primary.opacity(0.08), lineWidth: 0.5)
+        )
+    }
+
+    private var dateText: String {
+        hit.screenshot.capturedAt.formatted(.dateTime.year().month(.abbreviated).day())
+    }
+
+    private func tag(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 9, weight: .medium))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .background(Color.secondary.opacity(0.12))
+            .clipShape(Capsule())
+    }
+
+    @ViewBuilder
+    private var matchBadge: some View {
+        HStack(spacing: 3) {
+            if hit.matchedKeyword { Text("TEXT").badgeStyle(.blue) }
+            if hit.matchedSemantic { Text("MEANING").badgeStyle(.purple) }
+        }
+    }
+}

@@ -1,0 +1,215 @@
+import SwiftUI
+import ShotFinderEngine
+
+struct ResultsGrid: View {
+    @EnvironmentObject var model: AppModel
+
+    private let columns = [GridItem(.adaptive(minimum: 200, maximum: 260), spacing: 14)]
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 18, pinnedViews: [.sectionHeaders]) {
+                if !model.exactHits.isEmpty {
+                    section(title: "Exact matches", count: model.exactHits.count, hits: model.exactHits)
+                }
+                if !model.relatedHits.isEmpty {
+                    section(title: "Related", count: model.relatedHits.count, hits: model.relatedHits)
+                }
+            }
+            .padding(16)
+        }
+    }
+
+    private func section(title: String, count: Int, hits: [SearchHit]) -> some View {
+        Section {
+            LazyVGrid(columns: columns, spacing: 14) {
+                ForEach(hits) { hit in
+                    ResultCard(hit: hit)
+                }
+            }
+        } header: {
+            HStack(spacing: 6) {
+                Text(title)
+                    .font(.system(size: 12, weight: .semibold))
+                Text("\(count)")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1)
+                    .background(Color.secondary.opacity(0.15))
+                    .clipShape(Capsule())
+                Spacer()
+            }
+            .padding(.vertical, 4)
+            .background(.regularMaterial)
+        }
+    }
+}
+
+struct ResultCard: View {
+    let hit: SearchHit
+    @EnvironmentObject var model: AppModel
+    @ObservedObject private var thumbnails = ThumbnailLoader.shared
+    @State private var hovering = false
+
+    private var thumbnail: NSImage? {
+        thumbnails.thumbnail(for: hit.screenshot.path)
+    }
+
+    private var isSelected: Bool { model.isSelected(hit) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            thumbnailView
+            metadata
+        }
+        .background(Color(nsColor: .controlBackgroundColor))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .stroke(borderColor, lineWidth: isSelected ? 2.5 : 1)
+        )
+        .shadow(color: .black.opacity(hovering ? 0.12 : 0.04), radius: hovering ? 6 : 2, y: 1)
+        .onHover { hovering = $0 }
+        // A transparent AppKit overlay owns click/drag: plain click selects (Cmd/Shift-click
+        // adds to a multi-selection), double-click opens, and a drag motion starts a real
+        // multi-file drag session that exports the full-resolution originals to Finder/Slack/etc.
+        .overlay(
+            MultiFileDragHandle(
+                urlsProvider: { model.dragURLs(startingFrom: hit) },
+                onClick: { additive in model.handleClick(hit, additive: additive) },
+                onDoubleClick: { model.open(hit) }
+            )
+        )
+        .contextMenu {
+            Button("Open") { model.open(hit) }
+            Button("Reveal in Finder") { model.reveal(hit) }
+        }
+        .help("Click to select \u{00B7} Drag to copy out \u{00B7} Double-click to open")
+    }
+
+    private var borderColor: Color {
+        if isSelected { return Color.accentColor }
+        return hovering ? Color.accentColor.opacity(0.6) : Color.black.opacity(0.08)
+    }
+
+    private var thumbnailView: some View {
+        ZStack {
+            Rectangle().fill(Color(nsColor: .windowBackgroundColor))
+            if let thumbnail {
+                Image(nsImage: thumbnail)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+            } else {
+                ProgressView().controlSize(.small)
+            }
+        }
+        .frame(height: 140)
+        .clipped()
+        .overlay(alignment: .topTrailing) {
+            matchBadge.padding(6)
+        }
+    }
+
+    private var matchBadge: some View {
+        HStack(spacing: 3) {
+            if hit.matchedKeyword {
+                Text("TEXT").badgeStyle(.blue)
+            }
+            if hit.matchedSemantic {
+                Text("MEANING").badgeStyle(.purple)
+            }
+        }
+    }
+
+    private var metadata: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            // The smart snippet is the title now: it says what the screenshot IS, which the
+            // filename never did. Two lines so a route or heading is not cut off mid-phrase.
+            Text(snippet.isEmpty ? "No readable text" : snippet)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(snippet.isEmpty ? .secondary : .primary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 6) {
+                paletteSwatches
+                Text(attributeLine)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// A tidy row of the dominant colors captured for this screenshot.
+    @ViewBuilder
+    private var paletteSwatches: some View {
+        let colors = hit.screenshot.palette.prefix(4)
+        if !colors.isEmpty {
+            HStack(spacing: 2) {
+                ForEach(Array(colors.enumerated()), id: \.offset) { _, hex in
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(Color(hex: hex) ?? .clear)
+                        .frame(width: 10, height: 10)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 2)
+                                .stroke(Color.black.opacity(0.12), lineWidth: 0.5)
+                        )
+                }
+            }
+        }
+    }
+
+    /// Date plus the signals a viewer cares about, e.g. "Mar 14, 2024 \u{00B7} Dark UI \u{00B7} 2560x1440".
+    private var attributeLine: String {
+        var parts: [String] = [dateText]
+        if hit.screenshot.signals.contains("dark-ui") {
+            parts.append("Dark UI")
+        } else if hit.screenshot.signals.contains("light-ui") {
+            parts.append("Light UI")
+        }
+        if hit.screenshot.width > 0, hit.screenshot.height > 0 {
+            parts.append("\(hit.screenshot.width)\u{00D7}\(hit.screenshot.height)")
+        }
+        return parts.joined(separator: " \u{00B7} ")
+    }
+
+    private var dateText: String {
+        hit.screenshot.capturedAt.formatted(.dateTime.year().month(.abbreviated).day())
+    }
+
+    /// The smart one-liner: the most informative line of OCR, biased toward the query.
+    private var snippet: String {
+        SnippetExtractor.snippet(from: hit.screenshot.ocrText, query: model.query)
+    }
+}
+
+extension Color {
+    /// Build a Color from a "#RRGGBB" hex string, or nil if it cannot be parsed.
+    init?(hex: String) {
+        var s = hex
+        if s.hasPrefix("#") { s.removeFirst() }
+        guard s.count == 6, let value = UInt32(s, radix: 16) else { return nil }
+        self = Color(
+            .sRGB,
+            red: Double((value >> 16) & 0xFF) / 255,
+            green: Double((value >> 8) & 0xFF) / 255,
+            blue: Double(value & 0xFF) / 255
+        )
+    }
+}
+
+extension View {
+    func badgeStyle(_ color: Color) -> some View {
+        self
+            .font(.system(size: 8, weight: .bold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2)
+            .background(color.opacity(0.9))
+            .clipShape(Capsule())
+    }
+}

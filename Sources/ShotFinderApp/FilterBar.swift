@@ -1,0 +1,145 @@
+import SwiftUI
+import ShotFinderEngine
+
+/// The row of filter controls under the search field: date range, light/dark UI, and color.
+/// Editing any control mutates `model.filters`, which re-runs the search automatically.
+struct FilterBar: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        HStack(spacing: 10) {
+            datePicker
+            uiModePicker
+            colorPicker
+            Spacer()
+            if !model.filters.isEmpty {
+                Button("Clear") { model.filters = SearchFilters() }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
+    // MARK: - Date range
+
+    /// Named relative ranges. Each resolves to a `capturedAfter` bound at selection time.
+    private enum DateRange: String, CaseIterable, Identifiable {
+        case any = "Any time"
+        case today = "Today"
+        case week = "Past 7 days"
+        case month = "Past 30 days"
+        case year = "Past year"
+
+        var id: String { rawValue }
+
+        /// Seconds of look-back from now, or nil for "any time".
+        var lookback: TimeInterval? {
+            switch self {
+            case .any:   return nil
+            case .today: return 60 * 60 * 24
+            case .week:  return 60 * 60 * 24 * 7
+            case .month: return 60 * 60 * 24 * 30
+            case .year:  return 60 * 60 * 24 * 365
+            }
+        }
+    }
+
+    private var datePicker: some View {
+        Menu {
+            ForEach(DateRange.allCases) { range in
+                Button {
+                    model.filters.capturedAfter = range.lookback.map { Date(timeIntervalSinceNow: -$0) }
+                    model.filters.capturedBefore = nil
+                } label: {
+                    Label(range.rawValue, systemImage: isSelected(range) ? "checkmark" : "")
+                }
+            }
+        } label: {
+            filterChip(icon: "calendar", text: selectedRangeLabel, active: model.filters.capturedAfter != nil)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+    }
+
+    private func isSelected(_ range: DateRange) -> Bool {
+        guard let lookback = range.lookback else { return model.filters.capturedAfter == nil }
+        guard let after = model.filters.capturedAfter else { return false }
+        // Match within a minute of the expected bound to account for time elapsed since click.
+        return abs(after.timeIntervalSinceNow - (-lookback)) < 60
+    }
+
+    private var selectedRangeLabel: String {
+        DateRange.allCases.first(where: isSelected)?.rawValue ?? "Any time"
+    }
+
+    // MARK: - Light / Dark
+
+    private var uiModePicker: some View {
+        Picker("", selection: uiModeBinding) {
+            Text("Any").tag(SearchFilters.UIMode.any)
+            Image(systemName: "sun.max").tag(SearchFilters.UIMode.light)
+            Image(systemName: "moon").tag(SearchFilters.UIMode.dark)
+        }
+        .pickerStyle(.segmented)
+        .fixedSize()
+        .help("Filter by light or dark screenshots")
+    }
+
+    private var uiModeBinding: Binding<SearchFilters.UIMode> {
+        Binding(get: { model.filters.uiMode }, set: { model.filters.uiMode = $0 })
+    }
+
+    // MARK: - Color
+
+    private var colorPicker: some View {
+        Menu {
+            Button {
+                model.filters.color = nil
+            } label: {
+                Label("Any color", systemImage: model.filters.color == nil ? "checkmark" : "")
+            }
+            Divider()
+            ForEach(ColorBucket.allCases) { bucket in
+                Button {
+                    model.filters.color = bucket
+                } label: {
+                    Label(bucket.label, systemImage: model.filters.color == bucket ? "checkmark" : "")
+                }
+            }
+        } label: {
+            filterChip(
+                icon: model.filters.color == nil ? "paintpalette" : "circle.fill",
+                iconColor: model.filters.color.map { swatch($0) },
+                text: model.filters.color?.label ?? "Color",
+                active: model.filters.color != nil
+            )
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+    }
+
+    // MARK: - Shared chip
+
+    private func filterChip(icon: String, iconColor: Color? = nil, text: String, active: Bool) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: icon)
+                .font(.system(size: 10))
+                .foregroundStyle(iconColor ?? (active ? Color.accentColor : .secondary))
+            Text(text)
+                .font(.system(size: 11))
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .background(active ? Color.accentColor.opacity(0.12) : Color(nsColor: .controlBackgroundColor))
+        .clipShape(Capsule())
+    }
+}
+
+/// The SwiftUI color for a bucket, from its RGB anchor.
+func swatch(_ bucket: ColorBucket) -> Color {
+    let (r, g, b) = bucket.rgb
+    return Color(.sRGB, red: r / 255, green: g / 255, blue: b / 255)
+}
