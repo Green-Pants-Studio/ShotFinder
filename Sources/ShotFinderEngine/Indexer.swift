@@ -62,6 +62,7 @@ public final class Indexer {
                     try store.upsert(
                         path: path,
                         filename: url.lastPathComponent,
+                        source: folder.path,
                         capturedAt: capturedTime(of: url),
                         modifiedAt: Date(timeIntervalSince1970: modified),
                         analyzed: analyzed,

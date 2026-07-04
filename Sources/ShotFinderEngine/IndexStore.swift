@@ -200,6 +200,7 @@ public final class IndexStore {
     public func upsert(
         path: String,
         filename: String,
+        source: String,
         capturedAt: Date,
         modifiedAt: Date,
         analyzed: AnalyzedImage,
@@ -207,10 +208,11 @@ public final class IndexStore {
     ) throws {
         let sql = """
         INSERT INTO screenshots
-            (path, filename, captured_at, indexed_at, modified_at, width, height, ocr_text, palette, signals, embedding)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (path, filename, source, captured_at, indexed_at, modified_at, width, height, ocr_text, palette, signals, embedding)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(path) DO UPDATE SET
             filename=excluded.filename,
+            source=excluded.source,
             captured_at=excluded.captured_at,
             indexed_at=excluded.indexed_at,
             modified_at=excluded.modified_at,
@@ -229,21 +231,22 @@ public final class IndexStore {
 
         sqlite3_bind_text(stmt, 1, path, -1, Self.SQLITE_TRANSIENT)
         sqlite3_bind_text(stmt, 2, filename, -1, Self.SQLITE_TRANSIENT)
-        sqlite3_bind_double(stmt, 3, capturedAt.timeIntervalSince1970)
-        sqlite3_bind_double(stmt, 4, Date().timeIntervalSince1970)
-        sqlite3_bind_double(stmt, 5, modifiedAt.timeIntervalSince1970)
-        sqlite3_bind_int64(stmt, 6, Int64(analyzed.width))
-        sqlite3_bind_int64(stmt, 7, Int64(analyzed.height))
-        sqlite3_bind_text(stmt, 8, analyzed.ocrText, -1, Self.SQLITE_TRANSIENT)
-        sqlite3_bind_text(stmt, 9, analyzed.palette.joined(separator: ","), -1, Self.SQLITE_TRANSIENT)
-        sqlite3_bind_text(stmt, 10, analyzed.signals.joined(separator: ","), -1, Self.SQLITE_TRANSIENT)
+        sqlite3_bind_text(stmt, 3, source, -1, Self.SQLITE_TRANSIENT)
+        sqlite3_bind_double(stmt, 4, capturedAt.timeIntervalSince1970)
+        sqlite3_bind_double(stmt, 5, Date().timeIntervalSince1970)
+        sqlite3_bind_double(stmt, 6, modifiedAt.timeIntervalSince1970)
+        sqlite3_bind_int64(stmt, 7, Int64(analyzed.width))
+        sqlite3_bind_int64(stmt, 8, Int64(analyzed.height))
+        sqlite3_bind_text(stmt, 9, analyzed.ocrText, -1, Self.SQLITE_TRANSIENT)
+        sqlite3_bind_text(stmt, 10, analyzed.palette.joined(separator: ","), -1, Self.SQLITE_TRANSIENT)
+        sqlite3_bind_text(stmt, 11, analyzed.signals.joined(separator: ","), -1, Self.SQLITE_TRANSIENT)
 
         if let embedding {
             _ = embedding.withUnsafeBytes { raw in
-                sqlite3_bind_blob(stmt, 11, raw.baseAddress, Int32(raw.count), Self.SQLITE_TRANSIENT)
+                sqlite3_bind_blob(stmt, 12, raw.baseAddress, Int32(raw.count), Self.SQLITE_TRANSIENT)
             }
         } else {
-            sqlite3_bind_null(stmt, 11)
+            sqlite3_bind_null(stmt, 12)
         }
 
         guard sqlite3_step(stmt) == SQLITE_DONE else {
@@ -279,7 +282,7 @@ public final class IndexStore {
     /// Recent screenshots, newest first. Used to browse by filters alone when there is no
     /// text query. `limit` bounds the scan so filtering stays cheap on large libraries.
     func recent(limit: Int) throws -> [Screenshot] {
-        let sql = "SELECT id, path, filename, captured_at, indexed_at, width, height, ocr_text, palette, signals FROM screenshots ORDER BY captured_at DESC LIMIT ?;"
+        let sql = "SELECT id, path, filename, captured_at, indexed_at, width, height, ocr_text, palette, signals, source FROM screenshots ORDER BY captured_at DESC LIMIT ?;"
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
             throw IndexError.queryFailed(String(cString: sqlite3_errmsg(db)))
@@ -385,7 +388,7 @@ public final class IndexStore {
     }
 
     func screenshot(byId id: Int64) throws -> Screenshot? {
-        let sql = "SELECT id, path, filename, captured_at, indexed_at, width, height, ocr_text, palette, signals FROM screenshots WHERE id = ?;"
+        let sql = "SELECT id, path, filename, captured_at, indexed_at, width, height, ocr_text, palette, signals, source FROM screenshots WHERE id = ?;"
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
             throw IndexError.queryFailed(String(cString: sqlite3_errmsg(db)))
@@ -401,10 +404,15 @@ public final class IndexStore {
     private func screenshot(from stmt: OpaquePointer?) -> Screenshot {
         let paletteRaw = String(cString: sqlite3_column_text(stmt, 8))
         let signalsRaw = String(cString: sqlite3_column_text(stmt, 9))
+        // `source` is appended as the last selected column (index 10) so the earlier indices are
+        // unchanged. It may be absent from a statement that does not select it; guard the type.
+        let source = sqlite3_column_type(stmt, 10) == SQLITE_TEXT
+            ? String(cString: sqlite3_column_text(stmt, 10)) : ""
         return Screenshot(
             id: sqlite3_column_int64(stmt, 0),
             path: String(cString: sqlite3_column_text(stmt, 1)),
             filename: String(cString: sqlite3_column_text(stmt, 2)),
+            source: source,
             capturedAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 3)),
             indexedAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 4)),
             width: Int(sqlite3_column_int64(stmt, 5)),

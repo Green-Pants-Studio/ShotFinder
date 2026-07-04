@@ -5,6 +5,9 @@ public struct Screenshot: Sendable, Identifiable {
     public let id: Int64
     public let path: String
     public let filename: String
+    /// The source folder this item was indexed from. Its provenance, shown as a tag and usable
+    /// as a search filter.
+    public let source: String
     public let capturedAt: Date
     public let indexedAt: Date
     public let width: Int
@@ -19,6 +22,7 @@ public struct Screenshot: Sendable, Identifiable {
         id: Int64,
         path: String,
         filename: String,
+        source: String,
         capturedAt: Date,
         indexedAt: Date,
         width: Int,
@@ -30,6 +34,7 @@ public struct Screenshot: Sendable, Identifiable {
         self.id = id
         self.path = path
         self.filename = filename
+        self.source = source
         self.capturedAt = capturedAt
         self.indexedAt = indexedAt
         self.width = width
