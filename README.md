@@ -41,6 +41,17 @@ shotfinder stats            # index size and model status
 - `Sources/shotfinder-cli`: command-line interface to the engine.
 - `Sources/ShotFinderApp`: the SwiftUI menu-bar app.
 
+## What it indexes
+
+Any of these files, in any folder you add as a source:
+
+- **Images** (`.png .jpg .heic` and more): OCR via Apple Vision.
+- **PDFs**: the embedded text layer, with an OCR fallback for scanned documents.
+- **Text**: `.txt .md .csv .rtf .log`.
+- **Documents**: `.docx` and legacy `.pages`.
+
+Adding a format is a one-file analyzer plus a one-line registration, thanks to a pluggable analyzer registry.
+
 ## Status
 
-Active development. Search, filters, tiered ranking, auto-indexing, a global hotkey, multi-file drag-out, and a welcoming home screen are in place. In progress: multi-folder sources and multi-format (PDF, documents) indexing, then iCloud Photos.
+Active development. In place: multi-format search across multiple folders, filters (date, light/dark, color, source, file type), tiered ranking with phrase and recency boosts, auto-indexing, a global hotkey, multi-file drag-out, grid and list views, and a welcoming home screen. Next: iCloud Photos (iPhone screenshots) via PhotoKit.
