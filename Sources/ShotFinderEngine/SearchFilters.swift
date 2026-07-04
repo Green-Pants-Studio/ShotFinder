@@ -21,6 +21,9 @@ public struct SearchFilters: Sendable, Equatable {
     public var color: ColorBucket?
     /// A user-chosen source folder path to restrict to, or nil for all enabled sources.
     public var source: String?
+    /// Restrict to a broad file kind (images / PDFs / documents), for when the user remembers
+    /// the format. Nil means any kind.
+    public var fileKind: FileKind?
 
     /// The set of source paths currently enabled. Applied always (disabled sources must never
     /// appear), so it is NOT a user "filter" and does not count toward `isEmpty`. Nil means "no
@@ -33,6 +36,7 @@ public struct SearchFilters: Sendable, Equatable {
         uiMode: UIMode = .any,
         color: ColorBucket? = nil,
         source: String? = nil,
+        fileKind: FileKind? = nil,
         allowedSources: Set<String>? = nil
     ) {
         self.capturedAfter = capturedAfter
@@ -40,6 +44,7 @@ public struct SearchFilters: Sendable, Equatable {
         self.uiMode = uiMode
         self.color = color
         self.source = source
+        self.fileKind = fileKind
         self.allowedSources = allowedSources
     }
 
@@ -47,13 +52,15 @@ public struct SearchFilters: Sendable, Equatable {
     /// `allowedSources` is deliberately excluded: it is a visibility rule, not a user filter, so
     /// an all-enabled library with no chosen filters still counts as empty (browse mode).
     public var isEmpty: Bool {
-        capturedAfter == nil && capturedBefore == nil && uiMode == .any && color == nil && source == nil
+        capturedAfter == nil && capturedBefore == nil && uiMode == .any
+            && color == nil && source == nil && fileKind == nil
     }
 
     /// Does one screenshot satisfy every active constraint?
     public func matches(_ shot: Screenshot) -> Bool {
         if let allowed = allowedSources, !allowed.contains(shot.source) { return false }
         if let source = source, shot.source != source { return false }
+        if let fileKind = fileKind, FileKind(extension: (shot.path as NSString).pathExtension.lowercased()) != fileKind { return false }
         if let after = capturedAfter, shot.capturedAt < after { return false }
         if let before = capturedBefore, shot.capturedAt > before { return false }
         if uiMode != .any {

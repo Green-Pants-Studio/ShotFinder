@@ -116,6 +116,9 @@ struct ResultCard: View {
         .overlay(alignment: .topTrailing) {
             matchBadge.padding(6)
         }
+        .overlay(alignment: .topLeading) {
+            kindBadge.padding(6)
+        }
     }
 
     private var matchBadge: some View {
@@ -126,6 +129,16 @@ struct ResultCard: View {
             if hit.matchedSemantic {
                 Text("MEANING").badgeStyle(.purple)
             }
+        }
+    }
+
+    /// A small kind badge for non-image results (e.g. PDF), so a document result reads as a
+    /// document at a glance. Images get no badge to avoid clutter on the common case.
+    @ViewBuilder
+    private var kindBadge: some View {
+        let ext = (hit.screenshot.path as NSString).pathExtension.lowercased()
+        if ext == "pdf" {
+            Text("PDF").badgeStyle(.red)
         }
     }
 

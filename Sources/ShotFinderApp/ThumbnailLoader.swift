@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import ImageIO
+import PDFKit
 
 /// Loads and caches downsampled thumbnails. Screenshots are large (2000px+), so we never
 /// load them full-size into a grid. This decodes a small thumbnail on a background queue
@@ -41,6 +42,10 @@ final class ThumbnailLoader: ObservableObject {
     }
 
     private nonisolated static func downsample(path: String, maxPixel: CGFloat) -> NSImage? {
+        // PDFs are not decodable by ImageIO; render their first page instead.
+        if path.lowercased().hasSuffix(".pdf") {
+            return pdfThumbnail(path: path, maxPixel: maxPixel)
+        }
         let url = URL(fileURLWithPath: path) as CFURL
         guard let source = CGImageSourceCreateWithURL(url, nil) else { return nil }
         let options: [CFString: Any] = [
@@ -53,5 +58,16 @@ final class ThumbnailLoader: ObservableObject {
             return nil
         }
         return NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+    }
+
+    /// Render the first page of a PDF as a thumbnail, scaled so its long edge is `maxPixel`.
+    private nonisolated static func pdfThumbnail(path: String, maxPixel: CGFloat) -> NSImage? {
+        guard let doc = PDFDocument(url: URL(fileURLWithPath: path)),
+              let page = doc.page(at: 0) else { return nil }
+        let box = page.bounds(for: .mediaBox)
+        guard box.width > 0, box.height > 0 else { return nil }
+        let scale = maxPixel / max(box.width, box.height)
+        let size = NSSize(width: box.width * scale, height: box.height * scale)
+        return page.thumbnail(of: size, for: .mediaBox)
     }
 }

@@ -8,7 +8,9 @@ import ImageIO
 /// Everything here operates on one image at a time and releases it immediately.
 /// That is the whole point: memory stays flat whether the library is 300 images or 85,000,
 /// which is exactly where the lightweight competitors fall over.
-enum ImageAnalyzer {
+enum ImageAnalyzer: FileAnalyzer {
+
+    static let handledExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "tiff", "gif", "bmp"]
 
     /// Run OCR and color analysis on the file at `url`. Returns nil if the file
     /// cannot be read as an image (e.g. a stray .mov or .zip in the folder).

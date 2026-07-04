@@ -19,8 +19,6 @@ public final class Indexer {
     private let store: IndexStore
     private let embedder: Embedder
 
-    private static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "tiff", "gif", "bmp"]
-
     public init(store: IndexStore, embedder: Embedder) {
         self.store = store
         self.embedder = embedder
@@ -35,7 +33,7 @@ public final class Indexer {
     ) throws -> (processed: Int, skipped: Int) {
 
         let fingerprints = try store.indexedFingerprints()
-        let files = imageFiles(in: folder)
+        let files = indexableFiles(in: folder)
         let total = files.count
 
         var processed = 0
@@ -51,10 +49,10 @@ public final class Indexer {
                 continue
             }
 
-            // One image at a time. autoreleasepool guarantees flat memory.
+            // One file at a time. autoreleasepool guarantees flat memory.
             autoreleasepool {
-                guard let analyzed = ImageAnalyzer.analyze(url: url) else {
-                    // Not a readable image (e.g. a .mov that slipped through). Skip quietly.
+                guard let analyzed = AnalyzerRegistry.analyze(url: url) else {
+                    // Not a readable file of any indexable type. Skip quietly.
                     return
                 }
                 let embedding = embedder.vector(for: analyzed.ocrText)
@@ -86,7 +84,7 @@ public final class Indexer {
 
     // MARK: - File enumeration
 
-    private func imageFiles(in folder: URL) -> [URL] {
+    private func indexableFiles(in folder: URL) -> [URL] {
         let keys: [URLResourceKey] = [.isRegularFileKey, .contentModificationDateKey, .creationDateKey]
         guard let enumerator = FileManager.default.enumerator(
             at: folder,
@@ -97,8 +95,7 @@ public final class Indexer {
         }
         var result: [URL] = []
         for case let url as URL in enumerator {
-            let ext = url.pathExtension.lowercased()
-            if Self.imageExtensions.contains(ext) {
+            if AnalyzerRegistry.canIndex(url) {
                 result.append(url)
             }
         }

@@ -11,6 +11,7 @@ struct FilterBar: View {
             datePicker
             uiModePicker
             colorPicker
+            fileKindPicker
             if model.sources.sources.filter({ $0.isEnabled }).count > 1 {
                 sourcePicker
             }
@@ -118,6 +119,34 @@ struct FilterBar: View {
                 iconColor: model.filters.color.map { swatch($0) },
                 text: model.filters.color?.label ?? "Color",
                 active: model.filters.color != nil
+            )
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+    }
+
+    // MARK: - File kind
+
+    private var fileKindPicker: some View {
+        Menu {
+            Button {
+                model.filters.fileKind = nil
+            } label: {
+                Label("Any type", systemImage: model.filters.fileKind == nil ? "checkmark" : "")
+            }
+            Divider()
+            ForEach([FileKind.image, .pdf, .document], id: \.self) { kind in
+                Button {
+                    model.filters.fileKind = kind
+                } label: {
+                    Label(kind.label, systemImage: model.filters.fileKind == kind ? "checkmark" : "")
+                }
+            }
+        } label: {
+            filterChip(
+                icon: "doc",
+                text: model.filters.fileKind?.label ?? "Type",
+                active: model.filters.fileKind != nil
             )
         }
         .menuStyle(.borderlessButton)
