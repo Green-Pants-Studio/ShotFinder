@@ -19,26 +19,41 @@ public struct SearchFilters: Sendable, Equatable {
     public var uiMode: UIMode
     /// A named color bucket a screenshot's palette must be near, or nil for any color.
     public var color: ColorBucket?
+    /// A user-chosen source folder path to restrict to, or nil for all enabled sources.
+    public var source: String?
+
+    /// The set of source paths currently enabled. Applied always (disabled sources must never
+    /// appear), so it is NOT a user "filter" and does not count toward `isEmpty`. Nil means "no
+    /// restriction" (used by the CLI and tests, which have no enable/disable concept).
+    public var allowedSources: Set<String>?
 
     public init(
         capturedAfter: Date? = nil,
         capturedBefore: Date? = nil,
         uiMode: UIMode = .any,
-        color: ColorBucket? = nil
+        color: ColorBucket? = nil,
+        source: String? = nil,
+        allowedSources: Set<String>? = nil
     ) {
         self.capturedAfter = capturedAfter
         self.capturedBefore = capturedBefore
         self.uiMode = uiMode
         self.color = color
+        self.source = source
+        self.allowedSources = allowedSources
     }
 
-    /// True when no constraint is set, i.e. this filter would keep every row.
+    /// True when no USER constraint is set, i.e. this filter would keep every visible row.
+    /// `allowedSources` is deliberately excluded: it is a visibility rule, not a user filter, so
+    /// an all-enabled library with no chosen filters still counts as empty (browse mode).
     public var isEmpty: Bool {
-        capturedAfter == nil && capturedBefore == nil && uiMode == .any && color == nil
+        capturedAfter == nil && capturedBefore == nil && uiMode == .any && color == nil && source == nil
     }
 
     /// Does one screenshot satisfy every active constraint?
     public func matches(_ shot: Screenshot) -> Bool {
+        if let allowed = allowedSources, !allowed.contains(shot.source) { return false }
+        if let source = source, shot.source != source { return false }
         if let after = capturedAfter, shot.capturedAt < after { return false }
         if let before = capturedBefore, shot.capturedAt > before { return false }
         if uiMode != .any {

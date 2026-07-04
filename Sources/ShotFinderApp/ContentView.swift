@@ -4,6 +4,7 @@ import ShotFinderEngine
 struct ContentView: View {
     @EnvironmentObject var model: AppModel
     @FocusState private var searchFocused: Bool
+    @State private var showSources = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -26,6 +27,9 @@ struct ContentView: View {
         }
         .frame(minWidth: 720, minHeight: 520)
         .onAppear { searchFocused = true }
+        .sheet(isPresented: $showSources) {
+            SourcesPanel().environmentObject(model)
+        }
     }
 
     // MARK: - Persistent search field
@@ -166,13 +170,20 @@ struct ContentView: View {
                     .monospacedDigit()
             }
             Button {
+                showSources = true
+            } label: {
+                Image(systemName: "folder")
+            }
+            .buttonStyle(.plain)
+            .help("Manage source folders")
+            Button {
                 model.reindex()
             } label: {
                 Image(systemName: "arrow.clockwise")
             }
             .buttonStyle(.plain)
             .disabled(model.isIndexing)
-            .help("Re-scan the screenshots folder for new images")
+            .help("Re-scan source folders for new files")
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)

@@ -38,7 +38,6 @@ final class AppModel: ObservableObject {
     @Published var indexStatusText: String = ""
 
     // Config
-    @Published var screenshotsFolder: URL
     @Published var embeddingAvailable = false
 
     // Library snapshot for the empty-state welcome view.
@@ -46,8 +45,14 @@ final class AppModel: ObservableObject {
 
     // Auto-index
     @Published var autoIndexEnabled = true {
-        didSet { autoIndexEnabled ? startWatching() : stopWatching() }
+        didSet { autoIndexEnabled ? sources.resumeWatching() : sources.pauseWatching() }
     }
+
+    // Per-source indexed counts, for the Sources panel.
+    @Published var sourceCounts: [String: Int] = [:]
+
+    /// The user's source folders and their filesystem watchers.
+    let sources = SourcesManager()
 
     private let store: IndexStore
     private let embedder: Embedder
@@ -55,7 +60,6 @@ final class AppModel: ObservableObject {
     private let indexer: Indexer
 
     private var searchTask: Task<Void, Never>?
-    private var watcher: FolderWatcher?
 
     init() {
         // The index lives in Application Support, same location the CLI used, so the
@@ -64,11 +68,6 @@ final class AppModel: ObservableObject {
             .appendingPathComponent("ShotFinder", isDirectory: true)
         try? FileManager.default.createDirectory(at: appSupport, withIntermediateDirectories: true)
         let dbPath = appSupport.appendingPathComponent("index.sqlite").path
-
-        // A stored bookmark or default to ~/Screenshots.
-        let defaultFolder = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Screenshots", isDirectory: true)
-        self.screenshotsFolder = defaultFolder
 
         // Force-unwrap is acceptable here: if the index cannot open, the app cannot function,
         // and we want to fail loudly in development rather than limp along.
@@ -80,8 +79,25 @@ final class AppModel: ObservableObject {
         self.embeddingAvailable = embedder.isAvailable
         self.indexedCount = (try? store.count()) ?? 0
 
-        if autoIndexEnabled { startWatching() }
+        // Re-index (incrementally) whenever any watched source changes on disk.
+        sources.onChange = { [weak self] in self?.reindex(quiet: true) }
+        if !autoIndexEnabled { sources.pauseWatching() }
+
         refreshStats()
+        refreshSourceCounts()
+    }
+
+    /// Reload the per-source indexed counts for the Sources panel.
+    func refreshSourceCounts() {
+        let store = self.store
+        Task.detached { [weak self] in
+            let counts = (try? store.countsBySource()) ?? [:]
+            await self?.setSourceCounts(counts)
+        }
+    }
+
+    private func setSourceCounts(_ counts: [String: Int]) {
+        sourceCounts = counts
     }
 
     /// Recompute the library snapshot off the main thread. Called on launch and after indexing,
@@ -96,26 +112,6 @@ final class AppModel: ObservableObject {
 
     private func setStats(_ snapshot: LibraryStats?) {
         stats = snapshot
-    }
-
-    // MARK: - Auto-index
-
-    /// Watch the screenshots folder and re-index incrementally when new captures appear.
-    /// The indexer skips unchanged files via its fingerprint ledger, so a change event that
-    /// added one screenshot costs one image of work, not a full rescan.
-    private func startWatching() {
-        watcher?.stop()
-        let folder = screenshotsFolder
-        let watcher = FolderWatcher(url: folder) { [weak self] in
-            Task { @MainActor in self?.reindex(quiet: true) }
-        }
-        watcher.start()
-        self.watcher = watcher
-    }
-
-    private func stopWatching() {
-        watcher?.stop()
-        watcher = nil
     }
 
     // MARK: - Search
@@ -146,15 +142,19 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func runSearch(_ q: String, filters: SearchFilters) async {
+    private func runSearch(_ q: String, filters unscoped: SearchFilters) async {
         isSearching = true
         let engine = searchEngine
         let sort = sortMode
+        // Always scope search to enabled sources so disabled folders never appear in results,
+        // without touching their index.
+        var filters = unscoped
+        filters.allowedSources = Set(sources.enabledPaths)
         let start = Date()
         let results: [SearchHit] = await Task.detached {
             (try? engine.search(q, filters: filters, sort: sort, limit: 60)) ?? []
         }.value
-        guard !Task.isCancelled, q == query, filters == self.filters, sort == sortMode else { return }
+        guard !Task.isCancelled, q == query, unscoped == self.filters, sort == sortMode else { return }
         hits = results
         // Drop selections that are no longer in the result set so a drag never grabs a stale hit.
         let visibleIDs = Set(results.map { $0.id })
@@ -173,22 +173,28 @@ final class AppModel: ObservableObject {
 
     // MARK: - Indexing
 
+    /// Index every enabled source, one folder at a time, showing which folder is being scanned
+    /// and its progress. The indexer skips unchanged files via its fingerprint ledger, so an
+    /// auto-triggered re-scan after one new screenshot is nearly free.
     func reindex(quiet: Bool = false) {
         guard !isIndexing else { return }
         isIndexing = true
         indexProgress = 0
-        indexStatusText = quiet ? "Checking for new screenshots..." : "Scanning..."
+        indexStatusText = quiet ? "Checking for new files..." : "Scanning..."
 
         let indexer = self.indexer
-        let folder = self.screenshotsFolder
+        let folders = sources.enabledURLs
 
         Task.detached { [weak self] in
-            _ = try? indexer.index(folder: folder) { progress in
-                Task { @MainActor in
-                    guard let self else { return }
-                    let done = progress.processed + progress.skipped
-                    self.indexProgress = progress.total > 0 ? Double(done) / Double(progress.total) : 0
-                    self.indexStatusText = "\(done) / \(progress.total)"
+            for folder in folders {
+                let name = folder.lastPathComponent
+                _ = try? indexer.index(folder: folder) { progress in
+                    Task { @MainActor in
+                        guard let self else { return }
+                        let done = progress.processed + progress.skipped
+                        self.indexProgress = progress.total > 0 ? Double(done) / Double(progress.total) : 0
+                        self.indexStatusText = "\(name): \(done) / \(progress.total)"
+                    }
                 }
             }
             await MainActor.run { [weak self] in
@@ -197,9 +203,44 @@ final class AppModel: ObservableObject {
                 self.indexStatusText = ""
                 self.indexedCount = (try? self.store.count()) ?? 0
                 self.refreshStats()
+                self.refreshSourceCounts()
                 if !self.query.isEmpty { self.scheduleSearch() }
             }
         }
+    }
+
+    // MARK: - Source management
+
+    /// Add a folder as a source and index it. When it is a large folder, the caller should have
+    /// already confirmed with the user.
+    func addSource(_ url: URL) {
+        sources.add(url)
+        reindex()
+    }
+
+    /// Remove a source. Its indexed rows are pruned so results and counts stay honest.
+    func removeSource(_ source: Source) {
+        let store = self.store
+        sources.remove(source)
+        Task.detached { [weak self] in
+            try? store.deleteSource(source.url.path)
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.indexedCount = (try? self.store.count()) ?? 0
+                self.refreshStats()
+                self.refreshSourceCounts()
+                if self.hasActiveSearch { self.scheduleSearch() }
+            }
+        }
+    }
+
+    /// Enable or disable a source. Disabling hides it from search (kept index); enabling shows it
+    /// again and indexes any new files.
+    func setSourceEnabled(_ enabled: Bool, for source: Source) {
+        sources.setEnabled(enabled, for: source)
+        if enabled { reindex() }
+        refreshStats()
+        if hasActiveSearch { scheduleSearch() }
     }
 
     // MARK: - Selection

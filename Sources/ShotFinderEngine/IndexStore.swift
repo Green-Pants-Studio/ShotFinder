@@ -193,6 +193,37 @@ public final class IndexStore {
         return sqlite3_step(stmt) == SQLITE_ROW ? Int(sqlite3_column_int64(stmt, 0)) : 0
     }
 
+    /// How many indexed rows each source folder has, keyed by source path. Powers the per-source
+    /// counts in the Sources panel ("Downloads 3,200").
+    public func countsBySource() throws -> [String: Int] {
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "SELECT source, COUNT(*) FROM screenshots GROUP BY source;", -1, &stmt, nil) == SQLITE_OK else {
+            throw IndexError.queryFailed(String(cString: sqlite3_errmsg(db)))
+        }
+        defer { sqlite3_finalize(stmt) }
+        var out: [String: Int] = [:]
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            let source = sqlite3_column_text(stmt, 0).map { String(cString: $0) } ?? ""
+            out[source] = Int(sqlite3_column_int64(stmt, 1))
+        }
+        return out
+    }
+
+    /// Delete every row belonging to a source folder. Used when a source is removed and the user
+    /// wants its index pruned. The embedding cache is invalidated so it reloads without them.
+    public func deleteSource(_ source: String) throws {
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "DELETE FROM screenshots WHERE source = ?;", -1, &stmt, nil) == SQLITE_OK else {
+            throw IndexError.queryFailed(String(cString: sqlite3_errmsg(db)))
+        }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_text(stmt, 1, source, -1, Self.SQLITE_TRANSIENT)
+        guard sqlite3_step(stmt) == SQLITE_DONE else {
+            throw IndexError.writeFailed(String(cString: sqlite3_errmsg(db)))
+        }
+        embeddingCache = nil
+    }
+
     // MARK: - Upsert
 
     /// Insert or replace one screenshot. Commits immediately (autocommit) so the row
