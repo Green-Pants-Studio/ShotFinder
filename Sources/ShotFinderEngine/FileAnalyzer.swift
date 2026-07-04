@@ -17,10 +17,12 @@ public protocol FileAnalyzer {
 /// formats ShotFinder can index, so callers ask "can you handle this?" without listing types.
 public enum AnalyzerRegistry {
 
-    /// Registered analyzers, in priority order. Image and PDF ship first; more formats append.
+    /// Registered analyzers, in priority order. Adding a format is a one-line append here.
     private static let analyzers: [FileAnalyzer.Type] = [
         ImageAnalyzer.self,
         PDFAnalyzer.self,
+        TextAnalyzer.self,
+        DocumentAnalyzer.self,
     ]
 
     /// Every extension any registered analyzer can handle. Used to enumerate candidate files.
@@ -60,7 +62,7 @@ public enum FileKind: String, Sendable, CaseIterable {
         switch ext {
         case "png", "jpg", "jpeg", "heic", "tiff", "gif", "bmp": self = .image
         case "pdf": self = .pdf
-        case "txt", "md", "csv", "rtf", "docx", "pages": self = .document
+        case "txt", "md", "markdown", "csv", "tsv", "rtf", "log", "docx", "pages": self = .document
         default: self = .other
         }
     }

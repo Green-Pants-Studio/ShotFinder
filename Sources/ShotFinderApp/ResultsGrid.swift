@@ -93,6 +93,17 @@ struct ResultCard: View {
         return hovering ? Color.accentColor.opacity(0.6) : Color.black.opacity(0.08)
     }
 
+    /// An SF Symbol to stand in for files that cannot render a thumbnail (text, docs). Images and
+    /// PDFs return nil because they render a real thumbnail.
+    private var placeholderIcon: String? {
+        let ext = (hit.screenshot.path as NSString).pathExtension.lowercased()
+        switch FileKind(extension: ext) {
+        case .document: return "doc.text"
+        case .other: return "doc"
+        case .image, .pdf: return nil
+        }
+    }
+
     /// A shot is "portrait" when notably taller than wide, i.e. a phone screenshot. Those are
     /// shown fit (whole image, letterboxed) rather than fill, so they are not ugly-cropped.
     private var isPortrait: Bool {
@@ -107,6 +118,12 @@ struct ResultCard: View {
                 Image(nsImage: thumbnail)
                     .resizable()
                     .aspectRatio(contentMode: isPortrait ? .fit : .fill)
+            } else if let icon = placeholderIcon {
+                // Text and document files have no renderable page image; show a kind icon
+                // instead of an endless spinner.
+                Image(systemName: icon)
+                    .font(.system(size: 34, weight: .light))
+                    .foregroundStyle(.secondary)
             } else {
                 ProgressView().controlSize(.small)
             }
