@@ -12,8 +12,20 @@ public final class IndexStore {
     private var db: OpaquePointer?
     private let dbPath: String
 
+    /// A single SQLite connection is not safe for concurrent use. Indexing, search, and the
+    /// stats/counts refreshes all run on different threads, so every database operation is
+    /// serialized through this queue. Without it, two overlapping prepares crash inside SQLite.
+    private let queue = DispatchQueue(label: "com.isaiahmcpeak.shotfinder.indexstore")
+
     // SQLite wants this sentinel to know it should copy the bound string.
     private static let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+
+    /// Run a database operation on the serial queue. Public methods funnel through this so the
+    /// connection is only ever touched by one thread at a time. Internal helpers assume they are
+    /// already on the queue and must NOT call this (that would deadlock).
+    private func sync<T>(_ body: () throws -> T) rethrows -> T {
+        try queue.sync(execute: body)
+    }
 
     /// In-memory cache of every row's embedding, keyed by id. Semantic search scores against
     /// this instead of reloading all rows (and their OCR text) from disk on every keystroke.
@@ -127,23 +139,26 @@ public final class IndexStore {
     /// Path -> modified time for everything already indexed. The indexer skips files
     /// whose path and modified time already match, so re-runs are near-instant.
     public func indexedFingerprints() throws -> [String: Double] {
-        var result: [String: Double] = [:]
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, "SELECT path, modified_at FROM screenshots;", -1, &stmt, nil) == SQLITE_OK else {
-            throw IndexError.queryFailed(String(cString: sqlite3_errmsg(db)))
+        try sync {
+            var result: [String: Double] = [:]
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, "SELECT path, modified_at FROM screenshots;", -1, &stmt, nil) == SQLITE_OK else {
+                throw IndexError.queryFailed(String(cString: sqlite3_errmsg(db)))
+            }
+            defer { sqlite3_finalize(stmt) }
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                let path = String(cString: sqlite3_column_text(stmt, 0))
+                let modified = sqlite3_column_double(stmt, 1)
+                result[path] = modified
+            }
+            return result
         }
-        defer { sqlite3_finalize(stmt) }
-        while sqlite3_step(stmt) == SQLITE_ROW {
-            let path = String(cString: sqlite3_column_text(stmt, 0))
-            let modified = sqlite3_column_double(stmt, 1)
-            result[path] = modified
-        }
-        return result
     }
 
     /// A snapshot of the library for the empty state. Computed in one pass so it stays cheap
     /// even on a large index; call it when the search field is empty, not on every keystroke.
     public func stats(now: Date) throws -> LibraryStats {
+      try sync {
         let weekAgo = now.addingTimeInterval(-60 * 60 * 24 * 7).timeIntervalSince1970
         let monthAgo = now.addingTimeInterval(-60 * 60 * 24 * 30).timeIntervalSince1970
 
@@ -182,20 +197,24 @@ public final class IndexStore {
             thisMonth: Int(sqlite3_column_int64(stmt, 4)),
             darkCount: Int(sqlite3_column_int64(stmt, 5))
         )
+      }
     }
 
     public func count() throws -> Int {
+      try sync {
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM screenshots;", -1, &stmt, nil) == SQLITE_OK else {
             throw IndexError.queryFailed(String(cString: sqlite3_errmsg(db)))
         }
         defer { sqlite3_finalize(stmt) }
         return sqlite3_step(stmt) == SQLITE_ROW ? Int(sqlite3_column_int64(stmt, 0)) : 0
+      }
     }
 
     /// How many indexed rows each source folder has, keyed by source path. Powers the per-source
     /// counts in the Sources panel ("Downloads 3,200").
     public func countsBySource() throws -> [String: Int] {
+      try sync {
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, "SELECT source, COUNT(*) FROM screenshots GROUP BY source;", -1, &stmt, nil) == SQLITE_OK else {
             throw IndexError.queryFailed(String(cString: sqlite3_errmsg(db)))
@@ -207,11 +226,13 @@ public final class IndexStore {
             out[source] = Int(sqlite3_column_int64(stmt, 1))
         }
         return out
+      }
     }
 
     /// Delete every row belonging to a source folder. Used when a source is removed and the user
     /// wants its index pruned. The embedding cache is invalidated so it reloads without them.
     public func deleteSource(_ source: String) throws {
+      try sync {
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, "DELETE FROM screenshots WHERE source = ?;", -1, &stmt, nil) == SQLITE_OK else {
             throw IndexError.queryFailed(String(cString: sqlite3_errmsg(db)))
@@ -222,6 +243,7 @@ public final class IndexStore {
             throw IndexError.writeFailed(String(cString: sqlite3_errmsg(db)))
         }
         embeddingCache = nil
+      }
     }
 
     // MARK: - Upsert
@@ -237,6 +259,7 @@ public final class IndexStore {
         analyzed: AnalyzedImage,
         embedding: [Float]?
     ) throws {
+      try sync {
         let sql = """
         INSERT INTO screenshots
             (path, filename, source, captured_at, indexed_at, modified_at, width, height, ocr_text, palette, signals, embedding)
@@ -295,9 +318,11 @@ public final class IndexStore {
                 embeddingCache?.removeValue(forKey: id)
             }
         }
+      }
     }
 
     /// Look up a screenshot's id by its unique path, or nil if not present.
+    /// Assumes it is already running on the serial queue (called only from `upsert`).
     private func id(forPath path: String) throws -> Int64? {
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, "SELECT id FROM screenshots WHERE path = ?;", -1, &stmt, nil) == SQLITE_OK else {
@@ -313,6 +338,7 @@ public final class IndexStore {
     /// Recent screenshots, newest first. Used to browse by filters alone when there is no
     /// text query. `limit` bounds the scan so filtering stays cheap on large libraries.
     func recent(limit: Int) throws -> [Screenshot] {
+      try sync {
         let sql = "SELECT id, path, filename, captured_at, indexed_at, width, height, ocr_text, palette, signals, source, modified_at FROM screenshots ORDER BY captured_at DESC LIMIT ?;"
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
@@ -326,6 +352,7 @@ public final class IndexStore {
             out.append(screenshot(from: stmt))
         }
         return out
+      }
     }
 
     /// Load every id/embedding pair into memory once. Only the raw vectors, no OCR text or
@@ -353,6 +380,7 @@ public final class IndexStore {
     /// Score every cached embedding against `queryVec` and return the best ids by cosine
     /// similarity. Allocates no `Screenshot` objects; the caller hydrates only the winners.
     func topSemanticMatches(queryVec: [Float], limit: Int, floor: Double) throws -> [(id: Int64, score: Double)] {
+      try sync {
         let cache = try loadEmbeddingCache()
         var scored: [(Int64, Double)] = []
         scored.reserveCapacity(cache.count)
@@ -362,11 +390,13 @@ public final class IndexStore {
         }
         scored.sort { $0.1 > $1.1 }
         return Array(scored.prefix(limit))
+      }
     }
 
     /// FTS5 keyword search. Returns matching ids ranked by BM25 (lower rank = better),
     /// which we convert to a positive score.
     func keywordSearch(_ query: String, limit: Int) throws -> [(id: Int64, score: Double)] {
+      try sync {
         let sql = "SELECT rowid, bm25(ocr_fts) FROM ocr_fts WHERE ocr_fts MATCH ? ORDER BY bm25(ocr_fts) LIMIT ?;"
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
@@ -389,6 +419,7 @@ public final class IndexStore {
             out.append((id, -bm25))
         }
         return out
+      }
     }
 
     /// Ids whose OCR text contains the query words as a contiguous phrase, using an FTS5 phrase
@@ -403,22 +434,25 @@ public final class IndexStore {
 
         // A single quoted string of space-separated tokens is an FTS5 phrase (ordered, adjacent).
         let phrase = "\"" + words.joined(separator: " ") + "\""
-        let sql = "SELECT rowid FROM ocr_fts WHERE ocr_fts MATCH ?;"
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
-            throw IndexError.queryFailed(String(cString: sqlite3_errmsg(db)))
-        }
-        defer { sqlite3_finalize(stmt) }
-        sqlite3_bind_text(stmt, 1, phrase, -1, Self.SQLITE_TRANSIENT)
+        return try sync {
+            let sql = "SELECT rowid FROM ocr_fts WHERE ocr_fts MATCH ?;"
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+                throw IndexError.queryFailed(String(cString: sqlite3_errmsg(db)))
+            }
+            defer { sqlite3_finalize(stmt) }
+            sqlite3_bind_text(stmt, 1, phrase, -1, Self.SQLITE_TRANSIENT)
 
-        var out: Set<Int64> = []
-        while sqlite3_step(stmt) == SQLITE_ROW {
-            out.insert(sqlite3_column_int64(stmt, 0))
+            var out: Set<Int64> = []
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                out.insert(sqlite3_column_int64(stmt, 0))
+            }
+            return out
         }
-        return out
     }
 
     func screenshot(byId id: Int64) throws -> Screenshot? {
+      try sync {
         let sql = "SELECT id, path, filename, captured_at, indexed_at, width, height, ocr_text, palette, signals, source, modified_at FROM screenshots WHERE id = ?;"
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
@@ -428,6 +462,7 @@ public final class IndexStore {
         sqlite3_bind_int64(stmt, 1, id)
         guard sqlite3_step(stmt) == SQLITE_ROW else { return nil }
         return screenshot(from: stmt)
+      }
     }
 
     // MARK: - Row decoding
