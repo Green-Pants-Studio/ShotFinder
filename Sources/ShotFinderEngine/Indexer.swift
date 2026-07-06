@@ -36,6 +36,12 @@ public final class Indexer {
         let files = indexableFiles(in: folder)
         let total = files.count
 
+        // After the index gains image recognition, existing rows have no labels but their files are
+        // unchanged, so the resume ledger would skip them forever. On this one pass we bypass the
+        // ledger and reprocess every file to add labels. The store clears the flag once every
+        // source has been reindexed (see `finish`).
+        let bypassLedger = store.needsLabelBackfill
+
         var processed = 0
         var skipped = 0
 
@@ -43,8 +49,8 @@ public final class Indexer {
             let path = url.path
             let modified = modifiedTime(of: url)
 
-            // Resume ledger: skip unchanged files we already have.
-            if let known = fingerprints[path], abs(known - modified) < 1.0 {
+            // Resume ledger: skip unchanged files we already have (unless a backfill is in progress).
+            if !bypassLedger, let known = fingerprints[path], abs(known - modified) < 1.0 {
                 skipped += 1
                 continue
             }
@@ -55,7 +61,11 @@ public final class Indexer {
                     // Not a readable file of any indexable type. Skip quietly.
                     return
                 }
-                let embedding = embedder.vector(for: analyzed.ocrText)
+                // Embed the OCR text together with the recognized image labels, so semantic
+                // search reaches a photo by what it depicts even when it carries no text. For a
+                // text-heavy screenshot the labels are a small addition; for a wordless photo they
+                // are the only thing the embedding has to work with.
+                let embedding = embedder.vector(for: embeddingText(for: analyzed))
                 do {
                     try store.upsert(
                         path: path,
@@ -80,6 +90,16 @@ public final class Indexer {
 
         onProgress?(Progress(processed: processed, skipped: skipped, total: total, currentFilename: ""))
         return (processed, skipped)
+    }
+
+    /// The text fed to the embedder: OCR text plus recognized image labels. Labels are appended
+    /// after the text so a text-rich item is dominated by its words, while a wordless photo still
+    /// gets a meaningful vector from its labels alone.
+    private func embeddingText(for analyzed: AnalyzedImage) -> String {
+        guard !analyzed.imageLabels.isEmpty else { return analyzed.ocrText }
+        let labels = analyzed.imageLabels.joined(separator: ", ")
+        let ocr = analyzed.ocrText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ocr.isEmpty ? labels : ocr + "\n" + labels
     }
 
     // MARK: - File enumeration

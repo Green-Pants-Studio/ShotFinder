@@ -26,15 +26,55 @@ enum ImageAnalyzer: FileAnalyzer {
             let height = cgImage.height
             let ocrText = recognizeText(in: cgImage)
             let (palette, signals) = analyzeColors(in: cgImage)
+            let imageLabels = classifyContent(in: cgImage)
 
             return AnalyzedImage(
                 ocrText: ocrText,
                 width: width,
                 height: height,
                 palette: palette,
-                signals: signals
+                signals: signals,
+                imageLabels: imageLabels
             )
         }
+    }
+
+    // MARK: - Scene / object recognition
+
+    /// Confidence below this is treated as a guess and dropped. Vision's classifier emits a long
+    /// tail of low-confidence labels for almost every image; keeping only the confident ones is
+    /// what makes "beach" mean the image actually looks like a beach, not that it faintly could.
+    private static let labelConfidenceFloor: Float = 0.15
+
+    /// The most labels we keep per image. A handful of confident tags is enough to make the image
+    /// findable without diluting its embedding with weak, generic terms.
+    private static let maxLabels = 8
+
+    /// Recognize what an image depicts (scene and objects) using Vision's on-device classifier.
+    /// No model download, no network: the same Neural Engine path OCR already uses. Returns a
+    /// small set of confident, human-readable labels like "beach", "dog", "document", "food".
+    private static func classifyContent(in cgImage: CGImage) -> [String] {
+        let request = VNClassifyImageRequest()
+        let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+        do {
+            try handler.perform([request])
+        } catch {
+            return []
+        }
+        guard let observations = request.results else { return [] }
+
+        return observations
+            .filter { $0.confidence >= labelConfidenceFloor }
+            .sorted { $0.confidence > $1.confidence }
+            .prefix(maxLabels)
+            .map { normalizeLabel($0.identifier) }
+    }
+
+    /// Vision returns taxonomy identifiers like "sports_equipment" or "domestic_cat". Turn them
+    /// into the plain words a person would type ("sports equipment", "domestic cat") so they match
+    /// keyword search and embed cleanly.
+    private static func normalizeLabel(_ identifier: String) -> String {
+        identifier.replacingOccurrences(of: "_", with: " ")
     }
 
     // MARK: - OCR

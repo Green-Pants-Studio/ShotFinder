@@ -49,6 +49,10 @@ do {
         print("Index database: \(defaultDBPath)\n")
 
         let indexer = Indexer(store: store, embedder: embedder)
+        let wasBackfilling = store.needsLabelBackfill
+        if wasBackfilling {
+            print("Backfilling image recognition on existing rows (one-time full pass)...\n")
+        }
         let start = Date()
         let (processed, skipped) = try indexer.index(folder: folder) { p in
             let done = p.processed + p.skipped
@@ -61,6 +65,9 @@ do {
             )
             FileHandle.standardError.write(Data(line.utf8))
         }
+        // The single indexed folder is this invocation's whole library, so a pending backfill is
+        // complete once it finishes. Clear the flag to restore the fast resume path next time.
+        if wasBackfilling { try store.markLabelBackfillComplete() }
         let elapsed = Date().timeIntervalSince(start)
         let total = try store.count()
         print("\n\nDone in \(formatDuration(elapsed)).")

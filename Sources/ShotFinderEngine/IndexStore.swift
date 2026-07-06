@@ -72,34 +72,40 @@ public final class IndexStore {
             ocr_text TEXT NOT NULL,
             palette TEXT NOT NULL,
             signals TEXT NOT NULL,
+            image_labels TEXT NOT NULL DEFAULT '',
             embedding BLOB
         );
         """)
 
-        // Full-text index over OCR text for fast keyword search.
+        // Full-text index over OCR text AND recognized image labels, so a query keyword-matches
+        // both the text on the screen and what the picture depicts. The two columns are indexed
+        // separately (not concatenated) so a future feature could weight or query them apart,
+        // while a bare `MATCH` still searches across both.
         try exec("""
         CREATE VIRTUAL TABLE IF NOT EXISTS ocr_fts USING fts5(
             ocr_text,
+            image_labels,
             content='screenshots',
             content_rowid='id'
         );
         """)
 
-        // Keep the FTS index in sync with the base table.
+        // Keep the FTS index in sync with the base table. Every trigger must carry the same set of
+        // columns the virtual table declares, in order, or FTS's shadow tables drift out of sync.
         try exec("""
         CREATE TRIGGER IF NOT EXISTS screenshots_ai AFTER INSERT ON screenshots BEGIN
-            INSERT INTO ocr_fts(rowid, ocr_text) VALUES (new.id, new.ocr_text);
+            INSERT INTO ocr_fts(rowid, ocr_text, image_labels) VALUES (new.id, new.ocr_text, new.image_labels);
         END;
         """)
         try exec("""
         CREATE TRIGGER IF NOT EXISTS screenshots_ad AFTER DELETE ON screenshots BEGIN
-            INSERT INTO ocr_fts(ocr_fts, rowid, ocr_text) VALUES('delete', old.id, old.ocr_text);
+            INSERT INTO ocr_fts(ocr_fts, rowid, ocr_text, image_labels) VALUES('delete', old.id, old.ocr_text, old.image_labels);
         END;
         """)
         try exec("""
         CREATE TRIGGER IF NOT EXISTS screenshots_au AFTER UPDATE ON screenshots BEGIN
-            INSERT INTO ocr_fts(ocr_fts, rowid, ocr_text) VALUES('delete', old.id, old.ocr_text);
-            INSERT INTO ocr_fts(rowid, ocr_text) VALUES (new.id, new.ocr_text);
+            INSERT INTO ocr_fts(ocr_fts, rowid, ocr_text, image_labels) VALUES('delete', old.id, old.ocr_text, old.image_labels);
+            INSERT INTO ocr_fts(rowid, ocr_text, image_labels) VALUES (new.id, new.ocr_text, new.image_labels);
         END;
         """)
     }
@@ -117,6 +123,75 @@ public final class IndexStore {
             let escaped = defaultSource.replacingOccurrences(of: "'", with: "''")
             try exec("UPDATE screenshots SET source = '\(escaped)' WHERE source = '';")
         }
+
+        // Image content labels: add the column, then rebuild the FTS table and its triggers to
+        // cover the new column. createSchema() only creates the FTS table IF NOT EXISTS, so an
+        // older index keeps its single-column FTS until we drop and recreate it here. Existing rows
+        // carry no labels (they were indexed before recognition existed). Their files are unchanged,
+        // so the resume ledger would skip them forever; we flag a one-time backfill so the next
+        // indexing pass reprocesses everything once to add labels, then clears the flag. A fresh
+        // database has no pre-existing rows, so it never needs backfill.
+        if !columnExists(table: "screenshots", column: "image_labels") {
+            try exec("ALTER TABLE screenshots ADD COLUMN image_labels TEXT NOT NULL DEFAULT '';")
+            try rebuildLabelAwareFTS()
+            if try hasAnyRows() {
+                try setUserVersion(Self.needsLabelBackfillVersion)
+            }
+        }
+    }
+
+    /// Schema `user_version` value meaning "existing rows still need image-label backfill." The
+    /// indexer reads this to know it should reprocess unchanged files once, then clears it.
+    private static let needsLabelBackfillVersion: Int32 = 1
+
+    /// Whether a one-time image-label backfill is pending: an older index gained the labels column
+    /// but its existing rows have no labels yet. The indexer consults this to decide whether to
+    /// bypass the resume ledger for one full pass.
+    public var needsLabelBackfill: Bool {
+        (try? sync { try userVersion() == Self.needsLabelBackfillVersion }) ?? false
+    }
+
+    /// Clear the backfill flag once every source has been reprocessed with recognition enabled.
+    /// Call after an indexing run that ran with the ledger bypassed.
+    public func markLabelBackfillComplete() throws {
+        try sync { try setUserVersion(0) }
+    }
+
+    private func hasAnyRows() throws -> Bool {
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "SELECT 1 FROM screenshots LIMIT 1;", -1, &stmt, nil) == SQLITE_OK else {
+            return false
+        }
+        defer { sqlite3_finalize(stmt) }
+        return sqlite3_step(stmt) == SQLITE_ROW
+    }
+
+    private func userVersion() throws -> Int32 {
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "PRAGMA user_version;", -1, &stmt, nil) == SQLITE_OK else {
+            throw IndexError.queryFailed(String(cString: sqlite3_errmsg(db)))
+        }
+        defer { sqlite3_finalize(stmt) }
+        return sqlite3_step(stmt) == SQLITE_ROW ? sqlite3_column_int(stmt, 0) : 0
+    }
+
+    private func setUserVersion(_ value: Int32) throws {
+        // PRAGMA does not accept bound parameters; the value is our own constant, never user input.
+        try exec("PRAGMA user_version = \(value);")
+    }
+
+    /// Drop the OCR-only FTS table and its triggers, recreate them with the image_labels column,
+    /// and repopulate from the base table. Called once when migrating an index that predates image
+    /// labels. Safe and idempotent: it always leaves a fully populated, label-aware FTS index.
+    private func rebuildLabelAwareFTS() throws {
+        try exec("DROP TRIGGER IF EXISTS screenshots_ai;")
+        try exec("DROP TRIGGER IF EXISTS screenshots_ad;")
+        try exec("DROP TRIGGER IF EXISTS screenshots_au;")
+        try exec("DROP TABLE IF EXISTS ocr_fts;")
+        // Recreate the table + triggers in their current (two-column) form.
+        try createSchema()
+        // Repopulate the external-content FTS index from the base table in one pass.
+        try exec("INSERT INTO ocr_fts(ocr_fts) VALUES('rebuild');")
     }
 
     private func columnExists(table: String, column: String) -> Bool {
@@ -262,8 +337,8 @@ public final class IndexStore {
       try sync {
         let sql = """
         INSERT INTO screenshots
-            (path, filename, source, captured_at, indexed_at, modified_at, width, height, ocr_text, palette, signals, embedding)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (path, filename, source, captured_at, indexed_at, modified_at, width, height, ocr_text, palette, signals, image_labels, embedding)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(path) DO UPDATE SET
             filename=excluded.filename,
             source=excluded.source,
@@ -275,6 +350,7 @@ public final class IndexStore {
             ocr_text=excluded.ocr_text,
             palette=excluded.palette,
             signals=excluded.signals,
+            image_labels=excluded.image_labels,
             embedding=excluded.embedding;
         """
         var stmt: OpaquePointer?
@@ -294,13 +370,14 @@ public final class IndexStore {
         sqlite3_bind_text(stmt, 9, analyzed.ocrText, -1, Self.SQLITE_TRANSIENT)
         sqlite3_bind_text(stmt, 10, analyzed.palette.joined(separator: ","), -1, Self.SQLITE_TRANSIENT)
         sqlite3_bind_text(stmt, 11, analyzed.signals.joined(separator: ","), -1, Self.SQLITE_TRANSIENT)
+        sqlite3_bind_text(stmt, 12, analyzed.imageLabels.joined(separator: ","), -1, Self.SQLITE_TRANSIENT)
 
         if let embedding {
             _ = embedding.withUnsafeBytes { raw in
-                sqlite3_bind_blob(stmt, 12, raw.baseAddress, Int32(raw.count), Self.SQLITE_TRANSIENT)
+                sqlite3_bind_blob(stmt, 13, raw.baseAddress, Int32(raw.count), Self.SQLITE_TRANSIENT)
             }
         } else {
-            sqlite3_bind_null(stmt, 12)
+            sqlite3_bind_null(stmt, 13)
         }
 
         guard sqlite3_step(stmt) == SQLITE_DONE else {
@@ -339,7 +416,7 @@ public final class IndexStore {
     /// text query. `limit` bounds the scan so filtering stays cheap on large libraries.
     func recent(limit: Int) throws -> [Screenshot] {
       try sync {
-        let sql = "SELECT id, path, filename, captured_at, indexed_at, width, height, ocr_text, palette, signals, source, modified_at FROM screenshots ORDER BY captured_at DESC LIMIT ?;"
+        let sql = "SELECT id, path, filename, captured_at, indexed_at, width, height, ocr_text, palette, signals, source, modified_at, image_labels FROM screenshots ORDER BY captured_at DESC LIMIT ?;"
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
             throw IndexError.queryFailed(String(cString: sqlite3_errmsg(db)))
@@ -453,7 +530,7 @@ public final class IndexStore {
 
     func screenshot(byId id: Int64) throws -> Screenshot? {
       try sync {
-        let sql = "SELECT id, path, filename, captured_at, indexed_at, width, height, ocr_text, palette, signals, source, modified_at FROM screenshots WHERE id = ?;"
+        let sql = "SELECT id, path, filename, captured_at, indexed_at, width, height, ocr_text, palette, signals, source, modified_at, image_labels FROM screenshots WHERE id = ?;"
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
             throw IndexError.queryFailed(String(cString: sqlite3_errmsg(db)))
@@ -478,6 +555,9 @@ public final class IndexStore {
         let modifiedAt = sqlite3_column_type(stmt, 11) != SQLITE_NULL
             ? Date(timeIntervalSince1970: sqlite3_column_double(stmt, 11))
             : Date(timeIntervalSince1970: 0)
+        // `image_labels` is appended at index 12; absent from statements that do not select it.
+        let labelsRaw = sqlite3_column_type(stmt, 12) == SQLITE_TEXT
+            ? String(cString: sqlite3_column_text(stmt, 12)) : ""
         return Screenshot(
             id: sqlite3_column_int64(stmt, 0),
             path: String(cString: sqlite3_column_text(stmt, 1)),
@@ -490,7 +570,8 @@ public final class IndexStore {
             height: Int(sqlite3_column_int64(stmt, 6)),
             ocrText: String(cString: sqlite3_column_text(stmt, 7)),
             palette: paletteRaw.isEmpty ? [] : paletteRaw.components(separatedBy: ","),
-            signals: signalsRaw.isEmpty ? [] : signalsRaw.components(separatedBy: ",")
+            signals: signalsRaw.isEmpty ? [] : signalsRaw.components(separatedBy: ","),
+            imageLabels: labelsRaw.isEmpty ? [] : labelsRaw.components(separatedBy: ",")
         )
     }
 

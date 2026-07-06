@@ -233,7 +233,11 @@ final class AppModel: ObservableObject {
         let indexer = self.indexer
         let folders = sources.enabledURLs
 
+        let store = self.store
         Task.detached { [weak self] in
+            // A pending label backfill reprocesses every file this pass. Note it before indexing so
+            // we can clear it only after all sources are done, not folder by folder.
+            let wasBackfilling = store.needsLabelBackfill
             for folder in folders {
                 let name = folder.lastPathComponent
                 _ = try? indexer.index(folder: folder) { progress in
@@ -245,6 +249,9 @@ final class AppModel: ObservableObject {
                     }
                 }
             }
+            // Every enabled source has now been reprocessed, so the backfill is complete. Clearing
+            // the flag returns subsequent runs to the fast resume-ledger path.
+            if wasBackfilling { try? store.markLabelBackfillComplete() }
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 self.isIndexing = false

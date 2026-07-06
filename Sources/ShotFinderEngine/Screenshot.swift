@@ -19,6 +19,10 @@ public struct Screenshot: Sendable, Identifiable {
     public let palette: [String]
     /// Coarse UI signals detected from the image, e.g. "light-ui", "dark-ui".
     public let signals: [String]
+    /// Recognized image content labels (scene/object), e.g. "beach", "dog", "food". Empty for
+    /// non-image formats and for images where nothing cleared the confidence bar. These let a
+    /// query like "beach" find a photo that has no on-screen text at all.
+    public let imageLabels: [String]
 
     public init(
         id: Int64,
@@ -32,7 +36,8 @@ public struct Screenshot: Sendable, Identifiable {
         height: Int,
         ocrText: String,
         palette: [String],
-        signals: [String]
+        signals: [String],
+        imageLabels: [String] = []
     ) {
         self.id = id
         self.path = path
@@ -46,6 +51,7 @@ public struct Screenshot: Sendable, Identifiable {
         self.ocrText = ocrText
         self.palette = palette
         self.signals = signals
+        self.imageLabels = imageLabels
     }
 }
 
@@ -56,13 +62,24 @@ public struct AnalyzedImage: Sendable {
     public let height: Int
     public let palette: [String]
     public let signals: [String]
+    /// Recognized scene/object labels for images, most confident first. Empty for formats that
+    /// have no visual content to classify (PDF text, plain text, documents).
+    public let imageLabels: [String]
 
-    public init(ocrText: String, width: Int, height: Int, palette: [String], signals: [String]) {
+    public init(
+        ocrText: String,
+        width: Int,
+        height: Int,
+        palette: [String],
+        signals: [String],
+        imageLabels: [String] = []
+    ) {
         self.ocrText = ocrText
         self.width = width
         self.height = height
         self.palette = palette
         self.signals = signals
+        self.imageLabels = imageLabels
     }
 }
 

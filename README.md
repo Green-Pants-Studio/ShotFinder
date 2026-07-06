@@ -13,6 +13,7 @@ The real job: "I'm pretty sure a while ago I got something from someone about X.
 Everything runs on-device. Nothing is uploaded.
 
 - **OCR** (Apple Vision) extracts the text on every image.
+- **Image recognition** (Apple Vision) tags what each image depicts, so "beach" or "dog" finds a photo with no text on it at all.
 - **Semantic embedding** (Apple NaturalLanguage) captures meaning, so a query can match content that shares no literal words.
 - **SQLite + FTS5** stores the index, with the embedding cached in memory for instant search.
 - **Tiered ranking** puts exact text matches above semantically related ones, with phrase and recency boosts.
@@ -45,7 +46,7 @@ shotfinder stats            # index size and model status
 
 Any of these files, in any folder you add as a source:
 
-- **Images** (`.png .jpg .heic` and more): OCR via Apple Vision.
+- **Images** (`.png .jpg .heic` and more): OCR plus scene/object recognition via Apple Vision.
 - **PDFs**: the embedded text layer, with an OCR fallback for scanned documents.
 - **Text**: `.txt .md .csv .rtf .log`.
 - **Documents**: `.docx` and legacy `.pages`.
@@ -54,4 +55,4 @@ Adding a format is a one-file analyzer plus a one-line registration, thanks to a
 
 ## Status
 
-Active development. In place: multi-format search across multiple folders, filters (date, light/dark, color, source, file type), tiered ranking with phrase and recency boosts, auto-indexing, a global hotkey, multi-file drag-out, grid and list views, and a welcoming home screen. Next: iCloud Photos (iPhone screenshots) via PhotoKit.
+Active development. In place: multi-format search across multiple folders, on-device image recognition so photos are findable by what they depict, iCloud Photos (iPhone screenshots) via PhotoKit, filters (date, light/dark, color, source, file type), tiered ranking with phrase and recency boosts, auto-indexing, a global hotkey, multi-file drag-out, grid and list views, and a welcoming home screen.
