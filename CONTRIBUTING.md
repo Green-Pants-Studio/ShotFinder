@@ -1,5 +1,8 @@
 # Contributing to ShotFinder
 
+ShotFinder is currently proprietary (see `LICENSE`). This guide is for authorized
+contributors. It documents how the project is built and the standards to hold to.
+
 ## Development setup
 
 Requires macOS 14+ and a Swift toolchain (Xcode or the Swift toolchain alone).
