@@ -18,4 +18,15 @@ jobs:
         run: swift build -Xswiftc -warnings-as-errors
 
       - name: Test
-        run: swift test
+        # Tolerate "no tests found" until the engine test target lands (deferred while the
+        # engine schema is still changing). Any real test failure still fails the job.
+        run: |
+          set -o pipefail
+          if swift test 2>&1 | tee test-output.log; then
+            exit 0
+          fi
+          if grep -q "no tests found" test-output.log; then
+            echo "No test target yet; skipping (build already verified)."
+            exit 0
+          fi
+          exit 1
