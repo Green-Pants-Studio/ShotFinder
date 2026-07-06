@@ -26,6 +26,7 @@ struct ContentView: View {
             statusBar
         }
         .frame(minWidth: 720, minHeight: 520)
+        .background(WindowFrameSaver(autosaveName: "ShotFinderMainWindow").frame(width: 0, height: 0))
         .onAppear { searchFocused = true }
         .sheet(isPresented: $showSources) {
             SourcesPanel().environmentObject(model)
