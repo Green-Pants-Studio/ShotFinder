@@ -51,6 +51,11 @@ final class AppModel: ObservableObject {
     // Per-source indexed counts, for the Sources panel.
     @Published var sourceCounts: [String: Int] = [:]
 
+    // Photos (iPhone screenshots via iCloud) as an opt-in source.
+    @Published var photosEnabled = UserDefaults.standard.bool(forKey: "shotfinder.photos.enabled")
+    @Published var isIndexingPhotos = false
+    @Published var photosProgressText = ""
+
     /// The user's source folders and their filesystem watchers.
     let sources = SourcesManager()
 
@@ -58,6 +63,7 @@ final class AppModel: ObservableObject {
     private let embedder: Embedder
     private let searchEngine: SearchEngine
     private let indexer: Indexer
+    private lazy var photosIndexer = PhotosIndexer(store: store, embedder: embedder)
 
     private var searchTask: Task<Void, Never>?
 
@@ -146,10 +152,10 @@ final class AppModel: ObservableObject {
         isSearching = true
         let engine = searchEngine
         let sort = sortMode
-        // Always scope search to enabled sources so disabled folders never appear in results,
-        // without touching their index.
+        // Always scope search to visible sources (enabled folders + Photos if on) so disabled
+        // sources never appear in results, without touching their index.
         var filters = unscoped
-        filters.allowedSources = Set(sources.enabledPaths)
+        filters.allowedSources = visibleSourceKeys
         let start = Date()
         let results: [SearchHit] = await Task.detached {
             (try? engine.search(q, filters: filters, sort: sort, limit: 60)) ?? []
@@ -252,6 +258,53 @@ final class AppModel: ObservableObject {
         if hasActiveSearch { scheduleSearch() }
     }
 
+    // MARK: - Photos source
+
+    /// The set of source keys currently visible in search: enabled folders, plus the Photos
+    /// library when it is on.
+    private var visibleSourceKeys: Set<String> {
+        var keys = Set(sources.enabledPaths)
+        if photosEnabled { keys.insert(PhotosIndexer.sourceKey) }
+        return keys
+    }
+
+    /// Turn the Photos (iPhone screenshots) source on or off. Turning on prompts for Photos
+    /// access if needed and indexes screenshots; turning off hides them but keeps the index.
+    func setPhotosEnabled(_ enabled: Bool) {
+        photosEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: "shotfinder.photos.enabled")
+        if enabled {
+            indexPhotos()
+        } else {
+            refreshStats()
+            if hasActiveSearch { scheduleSearch() }
+        }
+    }
+
+    /// Pull iPhone screenshots from Photos and index them. Safe to call repeatedly; already
+    /// indexed screenshots are skipped.
+    func indexPhotos() {
+        guard !isIndexingPhotos else { return }
+        isIndexingPhotos = true
+        photosProgressText = "Connecting to Photos\u{2026}"
+        Task {
+            await photosIndexer.index { [weak self] progress in
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.photosProgressText = progress.total > 0
+                        ? "Photos: \(progress.done) / \(progress.total)"
+                        : "No screenshots found in Photos"
+                }
+            }
+            self.isIndexingPhotos = false
+            self.photosProgressText = ""
+            self.indexedCount = (try? self.store.count()) ?? 0
+            self.refreshStats()
+            self.refreshSourceCounts()
+            if self.hasActiveSearch { self.scheduleSearch() }
+        }
+    }
+
     // MARK: - Selection
 
     func isSelected(_ hit: SearchHit) -> Bool { selectedIDs.contains(hit.id) }
@@ -283,10 +336,27 @@ final class AppModel: ObservableObject {
     // MARK: - Actions on a hit
 
     func reveal(_ hit: SearchHit) {
-        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: hit.screenshot.path)])
+        if hit.screenshot.path.hasPrefix("photos://") {
+            openInPhotos(hit)
+        } else {
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: hit.screenshot.path)])
+        }
     }
 
     func open(_ hit: SearchHit) {
-        NSWorkspace.shared.open(URL(fileURLWithPath: hit.screenshot.path))
+        if hit.screenshot.path.hasPrefix("photos://") {
+            openInPhotos(hit)
+        } else {
+            NSWorkspace.shared.open(URL(fileURLWithPath: hit.screenshot.path))
+        }
+    }
+
+    /// A Photos-library screenshot is not a file, so open the Photos app rather than a path.
+    /// (Deep-linking to the exact asset needs a Photos URL scheme that is not reliably public, so
+    /// we open Photos; the item is findable there by its date.)
+    private func openInPhotos(_ hit: SearchHit) {
+        if let url = URL(string: "photos-redirect://") {
+            NSWorkspace.shared.open(url)
+        }
     }
 }

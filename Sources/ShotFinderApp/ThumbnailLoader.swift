@@ -2,6 +2,7 @@ import Foundation
 import SwiftUI
 import ImageIO
 import PDFKit
+import Photos
 
 /// Loads and caches downsampled thumbnails. Screenshots are large (2000px+), so we never
 /// load them full-size into a grid. This decodes a small thumbnail on a background queue
@@ -42,6 +43,10 @@ final class ThumbnailLoader: ObservableObject {
     }
 
     private nonisolated static func downsample(path: String, maxPixel: CGFloat) -> NSImage? {
+        // Photos-library screenshots are not files; fetch their thumbnail via PhotoKit.
+        if path.hasPrefix("photos://") {
+            return photosThumbnail(localID: String(path.dropFirst("photos://".count)), maxPixel: maxPixel)
+        }
         // PDFs are not decodable by ImageIO; render their first page instead.
         if path.lowercased().hasSuffix(".pdf") {
             return pdfThumbnail(path: path, maxPixel: maxPixel)
@@ -58,6 +63,27 @@ final class ThumbnailLoader: ObservableObject {
             return nil
         }
         return NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+    }
+
+    /// Fetch a thumbnail for a Photos-library screenshot by its local identifier. Synchronous
+    /// request on this background queue keeps the loader's contract (returns an image or nil).
+    private nonisolated static func photosThumbnail(localID: String, maxPixel: CGFloat) -> NSImage? {
+        let assets = PHAsset.fetchAssets(withLocalIdentifiers: [localID], options: nil)
+        guard let asset = assets.firstObject else { return nil }
+        let options = PHImageRequestOptions()
+        options.isNetworkAccessAllowed = true
+        options.isSynchronous = true
+        options.deliveryMode = .opportunistic
+        var result: NSImage?
+        PHImageManager.default().requestImage(
+            for: asset,
+            targetSize: CGSize(width: maxPixel, height: maxPixel),
+            contentMode: .aspectFit,
+            options: options
+        ) { image, _ in
+            result = image
+        }
+        return result
     }
 
     /// Render the first page of a PDF as a thumbnail, scaled so its long edge is `maxPixel`.

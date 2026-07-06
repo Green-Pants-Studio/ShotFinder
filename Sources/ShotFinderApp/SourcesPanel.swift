@@ -56,12 +56,53 @@ struct SourcesPanel: View {
     private var sourceList: some View {
         ScrollView {
             VStack(spacing: 0) {
+                photosRow
+                Divider().opacity(0.4)
                 ForEach(model.sources.sources) { source in
                     sourceRow(source)
                     Divider().opacity(0.4)
                 }
             }
         }
+    }
+
+    /// The Photos library as a special source: iPhone screenshots synced via iCloud.
+    private var photosRow: some View {
+        HStack(spacing: 12) {
+            Toggle("", isOn: Binding(
+                get: { model.photosEnabled },
+                set: { model.setPhotosEnabled($0) }
+            ))
+            .toggleStyle(.switch)
+            .labelsHidden()
+            .controlSize(.small)
+
+            Image(systemName: "photo.on.rectangle.angled")
+                .foregroundStyle(model.photosEnabled ? accent : .secondary)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Photos Library")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(model.photosEnabled ? .primary : .secondary)
+                Text(model.isIndexingPhotos ? model.photosProgressText : "iPhone screenshots via iCloud")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+            }
+
+            Spacer()
+
+            if model.isIndexingPhotos {
+                ProgressView().controlSize(.small)
+            } else {
+                Text("\(model.sourceCounts[PhotosIndexer.sourceKey]?.formatted() ?? "0")")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 10)
     }
 
     private func sourceRow(_ source: Source) -> some View {

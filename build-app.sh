@@ -38,6 +38,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
+    <key>NSPhotoLibraryUsageDescription</key><string>ShotFinder reads your iPhone screenshots from Photos so you can search them by their text and meaning. Everything stays on your Mac.</string>
 </dict>
 </plist>
 PLIST
