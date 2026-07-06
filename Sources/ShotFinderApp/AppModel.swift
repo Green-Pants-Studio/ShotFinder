@@ -75,9 +75,11 @@ final class AppModel: ObservableObject {
         try? FileManager.default.createDirectory(at: appSupport, withIntermediateDirectories: true)
         let dbPath = appSupport.appendingPathComponent("index.sqlite").path
 
-        // Force-unwrap is acceptable here: if the index cannot open, the app cannot function,
-        // and we want to fail loudly in development rather than limp along.
-        self.store = try! IndexStore(path: dbPath)
+        // Open the index, recovering gracefully if it is corrupt or unwritable. The index is a
+        // rebuildable cache of the source folders, never the only copy of anything, so if it
+        // cannot be opened we move the bad file aside and start fresh rather than crash. The
+        // library re-indexes on next scan.
+        self.store = AppModel.openIndex(at: dbPath)
         self.embedder = Embedder()
         self.searchEngine = SearchEngine(store: store, embedder: embedder)
         self.indexer = Indexer(store: store, embedder: embedder)
@@ -104,6 +106,37 @@ final class AppModel: ObservableObject {
 
     private func setSourceCounts(_ counts: [String: Int]) {
         sourceCounts = counts
+    }
+
+    /// Open the index at `path`, recovering from a corrupt or unreadable file by moving it aside
+    /// and creating a fresh one. The index is a rebuildable cache, so this loses no user data.
+    private static func openIndex(at path: String) -> IndexStore {
+        do {
+            return try IndexStore(path: path)
+        } catch {
+            log.error("Index failed to open (\(error.localizedDescription, privacy: .public)); quarantining and rebuilding.")
+            quarantine(path: path)
+            do {
+                return try IndexStore(path: path)
+            } catch {
+                // Second failure means the environment itself is unusable (e.g. no write access
+                // to Application Support). Surface it clearly rather than limp along.
+                log.fault("Index could not be created after recovery: \(error.localizedDescription, privacy: .public)")
+                fatalError("ShotFinder cannot create its index at \(path): \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// Move a bad index file (and its WAL sidecars) aside so a fresh one can be created. Best
+    /// effort; failures here are non-fatal because the subsequent open will report the real state.
+    private static func quarantine(path: String) {
+        let fm = FileManager.default
+        let stamp = Int(Date().timeIntervalSince1970)
+        for suffix in ["", "-wal", "-shm"] {
+            let from = path + suffix
+            guard fm.fileExists(atPath: from) else { continue }
+            try? fm.moveItem(atPath: from, toPath: "\(from).corrupt-\(stamp)")
+        }
     }
 
     /// Recompute the library snapshot off the main thread. Called on launch and after indexing,
