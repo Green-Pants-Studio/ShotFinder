@@ -67,7 +67,7 @@ private struct ResultRow: View {
                     .foregroundStyle(snippet.isEmpty ? .secondary : .primary)
                     .lineLimit(1)
                 HStack(spacing: 6) {
-                    Text(dateText)
+                    Text(sortDetail)
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
@@ -75,6 +75,9 @@ private struct ResultRow: View {
                         tag("Dark")
                     } else if hit.screenshot.signals.contains("light-ui") {
                         tag("Light")
+                    }
+                    if model.showsSourceTags {
+                        tag(model.sourceName(for: hit.screenshot.source))
                     }
                 }
             }
@@ -121,6 +124,27 @@ private struct ResultRow: View {
 
     private var dateText: String {
         hit.screenshot.capturedAt.formatted(.dateTime.year().month(.abbreviated).day())
+    }
+
+    /// The metadata value that reflects the active sort, so what you sorted by is visible. Size
+    /// is read from disk lazily (only the visible rows, only when sorting by size).
+    private var sortDetail: String {
+        switch model.sortMode {
+        case .dateModified:
+            return "Modified " + hit.screenshot.modifiedAt.formatted(.dateTime.year().month(.abbreviated).day())
+        case .dateAdded:
+            return "Added " + hit.screenshot.indexedAt.formatted(.dateTime.year().month(.abbreviated).day())
+        case .largest:
+            return fileSizeText
+        case .relevance, .newest:
+            return dateText
+        }
+    }
+
+    private var fileSizeText: String {
+        let attrs = try? FileManager.default.attributesOfItem(atPath: hit.screenshot.path)
+        let bytes = (attrs?[.size] as? Int64) ?? 0
+        return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 
     private func tag(_ text: String) -> some View {

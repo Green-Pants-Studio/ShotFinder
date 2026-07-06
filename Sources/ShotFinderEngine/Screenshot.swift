@@ -10,6 +10,8 @@ public struct Screenshot: Sendable, Identifiable {
     public let source: String
     public let capturedAt: Date
     public let indexedAt: Date
+    /// Filesystem last-modified time, for the "date modified" sort.
+    public let modifiedAt: Date
     public let width: Int
     public let height: Int
     public let ocrText: String
@@ -25,6 +27,7 @@ public struct Screenshot: Sendable, Identifiable {
         source: String,
         capturedAt: Date,
         indexedAt: Date,
+        modifiedAt: Date = Date(timeIntervalSince1970: 0),
         width: Int,
         height: Int,
         ocrText: String,
@@ -37,6 +40,7 @@ public struct Screenshot: Sendable, Identifiable {
         self.source = source
         self.capturedAt = capturedAt
         self.indexedAt = indexedAt
+        self.modifiedAt = modifiedAt
         self.width = width
         self.height = height
         self.ocrText = ocrText
@@ -128,10 +132,30 @@ public struct LibraryStats: Sendable {
     }
 }
 
-/// How the user wants results ordered.
+/// How the user wants results ordered. In every mode, tiers stay grouped (exact above related);
+/// the mode decides the order within each tier.
 public enum SortMode: String, Sendable, CaseIterable {
-    /// Tier first (exact above related), then relevance score within each tier.
+    /// Relevance score within each tier.
     case relevance
-    /// Newest capture first. Tiers are still grouped, but ordered by date inside each.
+    /// Newest capture date first.
     case newest
+    /// Most recently modified on disk first.
+    case dateModified
+    /// Most recently indexed (added to ShotFinder) first.
+    case dateAdded
+    /// Largest file first.
+    case largest
+
+    public var label: String {
+        switch self {
+        case .relevance: return "Best match"
+        case .newest: return "Newest"
+        case .dateModified: return "Date modified"
+        case .dateAdded: return "Date added"
+        case .largest: return "Size"
+        }
+    }
+
+    /// Whether this mode needs the file size, which the engine reads from disk only when asked.
+    public var needsFileSize: Bool { self == .largest }
 }

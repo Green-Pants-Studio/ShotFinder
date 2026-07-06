@@ -121,6 +121,12 @@ public final class SearchEngine {
             applyRecencyTiebreak(to: &hits, tier: .related)
         }
 
+        // File sizes are read from disk once, up front, only when the sort needs them, so the
+        // comparator does no I/O and does not stat a file more than once.
+        let sizes: [Int64: Int64] = sort.needsFileSize
+            ? Dictionary(uniqueKeysWithValues: hits.map { ($0.id, fileSize(of: $0.screenshot.path)) })
+            : [:]
+
         hits.sort { lhs, rhs in
             // Tier always wins: exact matches come before related, in every sort mode.
             if lhs.tier != rhs.tier { return lhs.tier < rhs.tier }
@@ -129,9 +135,21 @@ public final class SearchEngine {
                 return lhs.score > rhs.score
             case .newest:
                 return lhs.screenshot.capturedAt > rhs.screenshot.capturedAt
+            case .dateModified:
+                return lhs.screenshot.modifiedAt > rhs.screenshot.modifiedAt
+            case .dateAdded:
+                return lhs.screenshot.indexedAt > rhs.screenshot.indexedAt
+            case .largest:
+                return (sizes[lhs.id] ?? 0) > (sizes[rhs.id] ?? 0)
             }
         }
         return Array(hits.prefix(limit))
+    }
+
+    /// The on-disk byte size of a file, or 0 if it cannot be read.
+    private func fileSize(of path: String) -> Int64 {
+        let attrs = try? FileManager.default.attributesOfItem(atPath: path)
+        return (attrs?[.size] as? Int64) ?? 0
     }
 
     /// Add a small recency bonus to the hits in one tier, scaled to that tier's score spread so

@@ -107,16 +107,34 @@ struct ContentView: View {
             }
             Spacer()
             layoutToggle
-            Picker("", selection: sortBinding) {
-                Text("Best match").tag(SortMode.relevance)
-                Text("Newest").tag(SortMode.newest)
-            }
-            .pickerStyle(.segmented)
-            .fixedSize()
-            .help("Order results by relevance or by capture date")
+            sortMenu
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
+    }
+
+    /// Sort menu offering every order. A menu (not a segmented control) so it stays compact as
+    /// the option count grows, and reads the same in grid and list views.
+    private var sortMenu: some View {
+        Menu {
+            ForEach(SortMode.allCases, id: \.self) { mode in
+                Button {
+                    model.sortMode = mode
+                } label: {
+                    Label(mode.label, systemImage: model.sortMode == mode ? "checkmark" : "")
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "arrow.up.arrow.down")
+                    .font(.system(size: 10))
+                Text(model.sortMode.label)
+                    .font(.system(size: 11))
+            }
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help("Change how results are ordered")
     }
 
     /// Grid vs list. Icon-only segmented control to keep the header compact.
@@ -128,10 +146,6 @@ struct ContentView: View {
         .pickerStyle(.segmented)
         .fixedSize()
         .help("Switch between grid and list view")
-    }
-
-    private var sortBinding: Binding<SortMode> {
-        Binding(get: { model.sortMode }, set: { model.sortMode = $0 })
     }
 
     private var layoutBinding: Binding<AppModel.ResultLayout> {

@@ -313,7 +313,7 @@ public final class IndexStore {
     /// Recent screenshots, newest first. Used to browse by filters alone when there is no
     /// text query. `limit` bounds the scan so filtering stays cheap on large libraries.
     func recent(limit: Int) throws -> [Screenshot] {
-        let sql = "SELECT id, path, filename, captured_at, indexed_at, width, height, ocr_text, palette, signals, source FROM screenshots ORDER BY captured_at DESC LIMIT ?;"
+        let sql = "SELECT id, path, filename, captured_at, indexed_at, width, height, ocr_text, palette, signals, source, modified_at FROM screenshots ORDER BY captured_at DESC LIMIT ?;"
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
             throw IndexError.queryFailed(String(cString: sqlite3_errmsg(db)))
@@ -419,7 +419,7 @@ public final class IndexStore {
     }
 
     func screenshot(byId id: Int64) throws -> Screenshot? {
-        let sql = "SELECT id, path, filename, captured_at, indexed_at, width, height, ocr_text, palette, signals, source FROM screenshots WHERE id = ?;"
+        let sql = "SELECT id, path, filename, captured_at, indexed_at, width, height, ocr_text, palette, signals, source, modified_at FROM screenshots WHERE id = ?;"
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
             throw IndexError.queryFailed(String(cString: sqlite3_errmsg(db)))
@@ -439,6 +439,10 @@ public final class IndexStore {
         // unchanged. It may be absent from a statement that does not select it; guard the type.
         let source = sqlite3_column_type(stmt, 10) == SQLITE_TEXT
             ? String(cString: sqlite3_column_text(stmt, 10)) : ""
+        // `modified_at` is appended at index 11; absent from statements that do not select it.
+        let modifiedAt = sqlite3_column_type(stmt, 11) != SQLITE_NULL
+            ? Date(timeIntervalSince1970: sqlite3_column_double(stmt, 11))
+            : Date(timeIntervalSince1970: 0)
         return Screenshot(
             id: sqlite3_column_int64(stmt, 0),
             path: String(cString: sqlite3_column_text(stmt, 1)),
@@ -446,6 +450,7 @@ public final class IndexStore {
             source: source,
             capturedAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 3)),
             indexedAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 4)),
+            modifiedAt: modifiedAt,
             width: Int(sqlite3_column_int64(stmt, 5)),
             height: Int(sqlite3_column_int64(stmt, 6)),
             ocrText: String(cString: sqlite3_column_text(stmt, 7)),
