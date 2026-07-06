@@ -160,8 +160,11 @@ private struct ResultRow: View {
     @ViewBuilder
     private var matchBadge: some View {
         HStack(spacing: 3) {
-            if hit.matchedKeyword { Text("TEXT").badgeStyle(.blue) }
-            if hit.matchedSemantic { Text("MEANING").badgeStyle(.purple) }
+            if hit.matchedKeyword {
+                Label("MATCH", systemImage: "magnifyingglass").matchBadgeStyle(.blue)
+            } else if hit.matchedSemantic {
+                Label("RELATED", systemImage: "sparkles").matchBadgeStyle(.purple)
+            }
         }
     }
 }

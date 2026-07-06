@@ -128,6 +128,9 @@ struct ResultCard: View {
                 ProgressView().controlSize(.small)
             }
         }
+        // Pin the width to the card so a fitted portrait (phone) thumbnail can never report an
+        // intrinsic size that widens the grid cell and makes the whole grid scroll sideways.
+        .frame(maxWidth: .infinity)
         .frame(height: 140)
         .clipped()
         .overlay(alignment: .topTrailing) {
@@ -138,13 +141,15 @@ struct ResultCard: View {
         }
     }
 
+    /// Why this result matched: MATCH = the search words appear in the screenshot's text;
+    /// RELATED = it is semantically similar. Deliberately not "TEXT" (which read as a text
+    /// message or a text-file type) now that a separate Type filter exists.
     private var matchBadge: some View {
         HStack(spacing: 3) {
             if hit.matchedKeyword {
-                Text("TEXT").badgeStyle(.blue)
-            }
-            if hit.matchedSemantic {
-                Text("MEANING").badgeStyle(.purple)
+                Label("MATCH", systemImage: "magnifyingglass").matchBadgeStyle(.blue)
+            } else if hit.matchedSemantic {
+                Label("RELATED", systemImage: "sparkles").matchBadgeStyle(.purple)
             }
         }
     }
@@ -252,6 +257,19 @@ extension View {
     func badgeStyle(_ color: Color) -> some View {
         self
             .font(.system(size: 8, weight: .bold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2)
+            .background(color.opacity(0.9))
+            .clipShape(Capsule())
+    }
+
+    /// Match-reason badge: a small icon plus a short word, tight enough for a card corner.
+    func matchBadgeStyle(_ color: Color) -> some View {
+        self
+            .labelStyle(.titleAndIcon)
+            .font(.system(size: 8, weight: .bold))
+            .imageScale(.small)
             .foregroundStyle(.white)
             .padding(.horizontal, 5)
             .padding(.vertical, 2)
