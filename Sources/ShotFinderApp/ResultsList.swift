@@ -100,6 +100,7 @@ private struct ResultRow: View {
         )
         .onHover { hovering = $0 }
         .contextMenu {
+            Button("Preview") { model.preview(hit) }
             Button("Open") { model.open(hit) }
             Button("Reveal in Finder") { model.reveal(hit) }
         }

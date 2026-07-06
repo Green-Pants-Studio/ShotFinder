@@ -335,28 +335,38 @@ final class AppModel: ObservableObject {
 
     // MARK: - Actions on a hit
 
+    var isPhotosHit: (SearchHit) -> Bool { { $0.screenshot.path.hasPrefix("photos://") } }
+
     func reveal(_ hit: SearchHit) {
-        if hit.screenshot.path.hasPrefix("photos://") {
-            openInPhotos(hit)
+        if isPhotosHit(hit) {
+            // A Photos asset is not a file to reveal in Finder; preview it instead.
+            PreviewController.shared.preview(hit)
         } else {
             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: hit.screenshot.path)])
         }
     }
 
+    /// Double-click action. Files open in their default app; Photos-library screenshots (which
+    /// are not files and cannot be "opened" by path) fall back to Quick Look preview, which
+    /// avoids the dead-end "no application to open photos://" error.
     func open(_ hit: SearchHit) {
-        if hit.screenshot.path.hasPrefix("photos://") {
-            openInPhotos(hit)
+        if isPhotosHit(hit) {
+            PreviewController.shared.preview(hit)
         } else {
             NSWorkspace.shared.open(URL(fileURLWithPath: hit.screenshot.path))
         }
     }
 
-    /// A Photos-library screenshot is not a file, so open the Photos app rather than a path.
-    /// (Deep-linking to the exact asset needs a Photos URL scheme that is not reliably public, so
-    /// we open Photos; the item is findable there by its date.)
-    private func openInPhotos(_ hit: SearchHit) {
-        if let url = URL(string: "photos-redirect://") {
-            NSWorkspace.shared.open(url)
-        }
+    /// Quick Look preview (spacebar / preview button): fast, in-app, and the graceful path for
+    /// anything the system cannot open, including Photos-library screenshots.
+    func preview(_ hit: SearchHit) {
+        PreviewController.shared.toggle(hit)
+    }
+
+    /// Preview whatever single item is selected, for the spacebar shortcut.
+    func previewSelection() {
+        guard selectedIDs.count == 1, let id = selectedIDs.first,
+              let hit = hits.first(where: { $0.id == id }) else { return }
+        PreviewController.shared.toggle(hit)
     }
 }

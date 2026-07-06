@@ -30,6 +30,14 @@ struct ContentView: View {
         .sheet(isPresented: $showSources) {
             SourcesPanel().environmentObject(model)
         }
+        // Spacebar previews the selected result (Quick Look), like Finder. Ignored while the
+        // search field is focused so it still types a space there, and only acts on a single
+        // selection.
+        .onKeyPress(.space) {
+            guard !searchFocused, model.selectedIDs.count == 1 else { return .ignored }
+            model.previewSelection()
+            return .handled
+        }
     }
 
     // MARK: - Persistent search field

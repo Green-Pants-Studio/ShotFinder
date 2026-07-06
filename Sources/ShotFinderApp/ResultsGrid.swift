@@ -81,11 +81,37 @@ struct ResultCard: View {
                 onDoubleClick: { model.open(hit) }
             )
         )
+        // The preview button sits ABOVE the drag handle so its clicks are not swallowed by the
+        // handle. Appears on hover, top-right of the thumbnail area.
+        .overlay(alignment: .topTrailing) {
+            if hovering {
+                previewButton
+                    .padding(6)
+                    .offset(y: 26) // below the match badge
+            }
+        }
         .contextMenu {
+            Button("Preview") { model.preview(hit) }
             Button("Open") { model.open(hit) }
             Button("Reveal in Finder") { model.reveal(hit) }
         }
-        .help("Click to select \u{00B7} Drag to copy out \u{00B7} Double-click to open")
+        .help("Click to select \u{00B7} Space to preview \u{00B7} Double-click to open")
+    }
+
+    /// A quick-look button on hover, so preview is discoverable without knowing the spacebar
+    /// shortcut. Placed above the drag overlay so its taps register.
+    private var previewButton: some View {
+        Button {
+            model.preview(hit)
+        } label: {
+            Image(systemName: "eye.fill")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.white)
+                .padding(6)
+                .background(.black.opacity(0.55), in: Circle())
+        }
+        .buttonStyle(.plain)
+        .help("Preview (or press space)")
     }
 
     private var borderColor: Color {
