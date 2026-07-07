@@ -31,6 +31,13 @@ final class AppModel: ObservableObject {
         didSet { if sortMode != oldValue, hasActiveSearch { Task { await runSearch(query, filters: filters) } } }
     }
 
+    /// Precision mode. When on, search returns only results that literally contain the query
+    /// (no semantic "related" tier, no partial-word matching). A deliberate click, so it re-runs
+    /// the current search immediately like the sort control does.
+    @Published var exactSearch = false {
+        didSet { if exactSearch != oldValue, hasActiveSearch { Task { await runSearch(query, filters: filters) } } }
+    }
+
     // Index
     @Published var indexedCount: Int = 0
     @Published var isIndexing = false
@@ -50,6 +57,10 @@ final class AppModel: ObservableObject {
 
     // Per-source indexed counts, for the Sources panel.
     @Published var sourceCounts: [String: Int] = [:]
+
+    /// The most common recognized image labels in the library, most frequent first, for the
+    /// Content filter menu. Refreshed after indexing so newly recognized content appears.
+    @Published var topLabels: [LabelCount] = []
 
     // Photos (iPhone screenshots via iCloud) as an opt-in source.
     @Published var photosEnabled = UserDefaults.standard.bool(forKey: "shotfinder.photos.enabled")
@@ -93,6 +104,7 @@ final class AppModel: ObservableObject {
 
         refreshStats()
         refreshSourceCounts()
+        refreshTopLabels()
     }
 
     /// Reload the per-source indexed counts for the Sources panel.
@@ -106,6 +118,22 @@ final class AppModel: ObservableObject {
 
     private func setSourceCounts(_ counts: [String: Int]) {
         sourceCounts = counts
+    }
+
+    /// The number of labels offered in the Content filter menu. Enough to cover the common
+    /// content in a library without turning the menu into an unscannable wall.
+    private static let contentFilterLabelLimit = 24
+
+    func refreshTopLabels() {
+        let store = self.store
+        Task.detached { [weak self] in
+            let labels = (try? store.topLabels(limit: Self.contentFilterLabelLimit)) ?? []
+            await self?.setTopLabels(labels)
+        }
+    }
+
+    private func setTopLabels(_ labels: [LabelCount]) {
+        topLabels = labels
     }
 
     /// Open the index at `path`, recovering from a corrupt or unreadable file by moving it aside
@@ -185,15 +213,16 @@ final class AppModel: ObservableObject {
         isSearching = true
         let engine = searchEngine
         let sort = sortMode
+        let exact = exactSearch
         // Always scope search to visible sources (enabled folders + Photos if on) so disabled
         // sources never appear in results, without touching their index.
         var filters = unscoped
         filters.allowedSources = visibleSourceKeys
         let start = Date()
         let results: [SearchHit] = await Task.detached {
-            (try? engine.search(q, filters: filters, sort: sort, limit: 60)) ?? []
+            (try? engine.search(q, filters: filters, sort: sort, exact: exact, limit: 60)) ?? []
         }.value
-        guard !Task.isCancelled, q == query, unscoped == self.filters, sort == sortMode else { return }
+        guard !Task.isCancelled, q == query, unscoped == self.filters, sort == sortMode, exact == exactSearch else { return }
         hits = results
         // Drop selections that are no longer in the result set so a drag never grabs a stale hit.
         let visibleIDs = Set(results.map { $0.id })
@@ -259,6 +288,7 @@ final class AppModel: ObservableObject {
                 self.indexedCount = (try? self.store.count()) ?? 0
                 self.refreshStats()
                 self.refreshSourceCounts()
+                self.refreshTopLabels()
                 if !self.query.isEmpty { self.scheduleSearch() }
             }
         }
@@ -284,6 +314,7 @@ final class AppModel: ObservableObject {
                 self.indexedCount = (try? self.store.count()) ?? 0
                 self.refreshStats()
                 self.refreshSourceCounts()
+                self.refreshTopLabels()
                 if self.hasActiveSearch { self.scheduleSearch() }
             }
         }
@@ -341,6 +372,7 @@ final class AppModel: ObservableObject {
             self.indexedCount = (try? self.store.count()) ?? 0
             self.refreshStats()
             self.refreshSourceCounts()
+            self.refreshTopLabels()
             if self.hasActiveSearch { self.scheduleSearch() }
         }
     }

@@ -79,13 +79,15 @@ do {
         guard args.count >= 2 else {
             print("Usage: shotfinder search <query>"); exit(1)
         }
-        // Optional --newest flag flips the sort; everything else is the query text.
+        // Optional --newest flag flips the sort; --exact turns on precision mode (literal, no
+        // semantic). Everything else is the query text.
         let searchArgs = args.dropFirst()
         let sortNewest = searchArgs.contains("--newest")
-        let query = searchArgs.filter { $0 != "--newest" }.joined(separator: " ")
+        let exact = searchArgs.contains("--exact")
+        let query = searchArgs.filter { $0 != "--newest" && $0 != "--exact" }.joined(separator: " ")
         let engine = SearchEngine(store: store, embedder: embedder)
         let start = Date()
-        let hits = try engine.search(query, sort: sortNewest ? .newest : .relevance, limit: 20)
+        let hits = try engine.search(query, sort: sortNewest ? .newest : .relevance, exact: exact, limit: 20)
         let elapsed = Date().timeIntervalSince(start)
 
         let exactCount = hits.filter { $0.tier == .exact }.count

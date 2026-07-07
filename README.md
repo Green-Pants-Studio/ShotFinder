@@ -31,10 +31,13 @@ open build/ShotFinder.app   # run it
 The CLI is a proving ground for the engine:
 
 ```sh
-shotfinder index <folder>   # build or update the index
-shotfinder search <query>   # keyword + semantic search
-shotfinder stats            # index size and model status
+shotfinder index <folder>          # build or update the index
+shotfinder search <query>          # keyword + semantic search
+shotfinder search <query> --exact  # precision: literal matches only, no semantic
+shotfinder stats                   # index size and model status
 ```
+
+A quoted query means a verbatim phrase: `shotfinder search '"insurance card"'`.
 
 ## Layout
 
@@ -55,4 +58,4 @@ Adding a format is a one-file analyzer plus a one-line registration, thanks to a
 
 ## Status
 
-Active development. In place: multi-format search across multiple folders, on-device image recognition so photos are findable by what they depict, iCloud Photos (iPhone screenshots) via PhotoKit, filters (date, light/dark, color, source, file type), tiered ranking with phrase and recency boosts, auto-indexing, a global hotkey, multi-file drag-out, grid and list views, and a welcoming home screen.
+Active development. In place: multi-format search across multiple folders, on-device image recognition so photos are findable by what they depict, iCloud Photos (iPhone screenshots) via PhotoKit, filters (date, light/dark, color, source, file type, and recognized content), an exact/precision mode for when you know the literal word or phrase, tiered ranking with phrase and recency boosts, auto-indexing, a global hotkey, multi-file drag-out, grid and list views, and a welcoming home screen.

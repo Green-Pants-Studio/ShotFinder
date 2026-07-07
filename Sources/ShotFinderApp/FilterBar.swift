@@ -12,10 +12,14 @@ struct FilterBar: View {
             uiModePicker
             colorPicker
             fileKindPicker
+            if !model.topLabels.isEmpty {
+                contentPicker
+            }
             if model.sources.sources.filter({ $0.isEnabled }).count > 1 {
                 sourcePicker
             }
             Spacer()
+            exactToggle
             if !model.filters.isEmpty {
                 Button("Clear") { model.filters = SearchFilters() }
                     .buttonStyle(.plain)
@@ -151,6 +155,55 @@ struct FilterBar: View {
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
+    }
+
+    // MARK: - Content (recognized image labels)
+
+    /// A menu of the recognized image labels actually present in the library, so the user can
+    /// narrow to "food" or "dog" photos in one click. The choices come from the index (top labels
+    /// by frequency), not a fixed list, because recognition is open-vocabulary.
+    private var contentPicker: some View {
+        Menu {
+            Button {
+                model.filters.imageLabel = nil
+            } label: {
+                Label("Any content", systemImage: model.filters.imageLabel == nil ? "checkmark" : "")
+            }
+            Divider()
+            ForEach(model.topLabels) { entry in
+                Button {
+                    model.filters.imageLabel = entry.label
+                } label: {
+                    Label(
+                        "\(entry.label)  (\(entry.count))",
+                        systemImage: model.filters.imageLabel == entry.label ? "checkmark" : ""
+                    )
+                }
+            }
+        } label: {
+            filterChip(
+                icon: "sparkle.magnifyingglass",
+                text: model.filters.imageLabel ?? "Content",
+                active: model.filters.imageLabel != nil
+            )
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+    }
+
+    // MARK: - Exact (precision mode)
+
+    /// Precision toggle. On means results must literally contain the query (no semantic "related"
+    /// matches, no partial-word completion). Sits by the Clear button, on the trailing side, since
+    /// it modifies the search rather than filtering its results.
+    private var exactToggle: some View {
+        Button {
+            model.exactSearch.toggle()
+        } label: {
+            filterChip(icon: "text.magnifyingglass", text: "Exact", active: model.exactSearch)
+        }
+        .buttonStyle(.plain)
+        .help("Match the query text exactly. No similar or semantically related results.")
     }
 
     // MARK: - Source

@@ -286,6 +286,34 @@ public final class IndexStore {
       }
     }
 
+    /// The most common recognized image labels across the library, each with how many rows carry
+    /// it, most frequent first. Powers the "Content" filter menu, which only offers labels the
+    /// library actually has. Labels are stored comma-joined per row; SQLite cannot split them, so
+    /// we read just the one column and tally in Swift. Reading a single short text column over the
+    /// whole table is cheap, and this runs once when the menu opens, not on every keystroke.
+    /// - Parameter limit: how many of the top labels to return.
+    public func topLabels(limit: Int) throws -> [LabelCount] {
+      try sync {
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "SELECT image_labels FROM screenshots WHERE image_labels != '';", -1, &stmt, nil) == SQLITE_OK else {
+            throw IndexError.queryFailed(String(cString: sqlite3_errmsg(db)))
+        }
+        defer { sqlite3_finalize(stmt) }
+
+        var counts: [String: Int] = [:]
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            guard let raw = sqlite3_column_text(stmt, 0) else { continue }
+            for label in String(cString: raw).components(separatedBy: ",") where !label.isEmpty {
+                counts[label, default: 0] += 1
+            }
+        }
+        return counts
+            .sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
+            .prefix(limit)
+            .map { LabelCount(label: $0.key, count: $0.value) }
+      }
+    }
+
     /// How many indexed rows each source folder has, keyed by source path. Powers the per-source
     /// counts in the Sources panel ("Downloads 3,200").
     public func countsBySource() throws -> [String: Int] {
@@ -472,7 +500,10 @@ public final class IndexStore {
 
     /// FTS5 keyword search. Returns matching ids ranked by BM25 (lower rank = better),
     /// which we convert to a positive score.
-    func keywordSearch(_ query: String, limit: Int) throws -> [(id: Int64, score: Double)] {
+    /// - Parameter exact: when true, every query word is matched as a whole token with no trailing
+    ///   prefix wildcard, so a result must literally contain each word. This backs precision mode,
+    ///   where the user does not want partial-word or fuzzy matches.
+    func keywordSearch(_ query: String, limit: Int, exact: Bool = false) throws -> [(id: Int64, score: Double)] {
       try sync {
         let sql = "SELECT rowid, bm25(ocr_fts) FROM ocr_fts WHERE ocr_fts MATCH ? ORDER BY bm25(ocr_fts) LIMIT ?;"
         var stmt: OpaquePointer?
@@ -481,7 +512,7 @@ public final class IndexStore {
         }
         defer { sqlite3_finalize(stmt) }
 
-        let ftsQuery = Self.sanitizeFTS(query)
+        let ftsQuery = Self.sanitizeFTS(query, exact: exact)
         sqlite3_bind_text(stmt, 1, ftsQuery, -1, Self.SQLITE_TRANSIENT)
         sqlite3_bind_int(stmt, 2, Int32(limit))
 
@@ -592,19 +623,24 @@ public final class IndexStore {
 
     /// Turn arbitrary user text into a safe FTS5 query.
     ///
-    /// All words are ANDed, so a two-word query requires both words present. Every word except
-    /// the last is matched as a whole token (precise); the LAST word is a prefix term, because
-    /// the user is very likely still typing it. That combination is what makes incremental
-    /// typing behave: "invoice fath" still finds a screenshot whose text has "invoice" and
-    /// "Fathom5", instead of collapsing to zero exact matches the moment a partial word appears.
-    private static func sanitizeFTS(_ query: String) -> String {
+    /// All words are ANDed, so a two-word query requires both words present. In the default
+    /// (recall) mode every word except the last is matched as a whole token; the LAST word is a
+    /// prefix term, because the user is very likely still typing it. That combination is what makes
+    /// incremental typing behave: "invoice fath" still finds a screenshot whose text has "invoice"
+    /// and "Fathom5", instead of collapsing to zero exact matches the moment a partial word appears.
+    ///
+    /// In `exact` (precision) mode EVERY word is a whole token, including the last: there is no
+    /// prefix wildcard, so a result must contain each word literally. The user has signalled they
+    /// know the exact term and do not want partial-word matches.
+    private static func sanitizeFTS(_ query: String, exact: Bool = false) -> String {
         let words = query
             .components(separatedBy: CharacterSet.alphanumerics.inverted)
             .filter { !$0.isEmpty }
         guard !words.isEmpty else { return "\"\"" }
         return words.enumerated().map { index, word in
             let isLast = index == words.count - 1
-            return isLast ? "\"\(word)\"*" : "\"\(word)\""
+            // Prefix-match the trailing word only in recall mode (mid-typing); never in exact mode.
+            return (isLast && !exact) ? "\"\(word)\"*" : "\"\(word)\""
         }.joined(separator: " AND ")
     }
 

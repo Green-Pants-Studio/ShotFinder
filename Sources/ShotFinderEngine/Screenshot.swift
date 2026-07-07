@@ -83,6 +83,22 @@ public struct AnalyzedImage: Sendable {
     }
 }
 
+/// One recognized image label and how many indexed rows carry it. A named, identifiable type
+/// (rather than a positional tuple) so it flows cleanly through SwiftUI's `@Published` and
+/// `ForEach`, which observe and diff `Equatable`/`Identifiable` values reliably but treat bare
+/// tuples poorly.
+public struct LabelCount: Sendable, Identifiable, Equatable {
+    public let label: String
+    public let count: Int
+
+    public var id: String { label }
+
+    public init(label: String, count: Int) {
+        self.label = label
+        self.count = count
+    }
+}
+
 /// Which relevance tier a hit belongs to. Exact matches (the query text actually appears)
 /// always rank above related matches (semantically similar but no shared text).
 public enum SearchTier: Int, Sendable, Comparable {

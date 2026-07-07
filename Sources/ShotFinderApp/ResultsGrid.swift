@@ -194,9 +194,10 @@ struct ResultCard: View {
         VStack(alignment: .leading, spacing: 4) {
             // The smart snippet is the title now: it says what the screenshot IS, which the
             // filename never did. Two lines so a route or heading is not cut off mid-phrase.
-            Text(snippet.isEmpty ? "No readable text" : snippet)
+            // For a wordless image, the recognized labels take that role instead.
+            Text(titleText)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(snippet.isEmpty ? .secondary : .primary)
+                .foregroundStyle(hasTitleContent ? .primary : .secondary)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 6) {
@@ -261,6 +262,19 @@ struct ResultCard: View {
     /// The smart one-liner: the most informative line of OCR, biased toward the query.
     private var snippet: String {
         SnippetExtractor.snippet(from: hit.screenshot.ocrText, query: model.query)
+    }
+
+    /// The title line. Prefer the OCR snippet; for a wordless image, fall back to what it depicts
+    /// (recognized labels) so a photo reads as "beach, ocean, sky" instead of "No readable text".
+    private var titleText: String {
+        if !snippet.isEmpty { return snippet }
+        let labels = hit.screenshot.imageLabels
+        return labels.isEmpty ? "No readable text" : labels.prefix(5).joined(separator: ", ")
+    }
+
+    /// Whether the title is real content (text or labels) rather than the empty fallback.
+    private var hasTitleContent: Bool {
+        !snippet.isEmpty || !hit.screenshot.imageLabels.isEmpty
     }
 }
 

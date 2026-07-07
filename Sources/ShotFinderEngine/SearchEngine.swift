@@ -44,9 +44,19 @@ public final class SearchEngine {
         _ query: String,
         filters: SearchFilters = SearchFilters(),
         sort: SortMode = .relevance,
+        exact: Bool = false,
         limit: Int = 50
     ) throws -> [SearchHit] {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawTrimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // A fully quoted query ("insurance card") is an explicit request for a verbatim phrase, and
+        // is treated as precision mode even if the Exact toggle is off. Strip the surrounding
+        // quotes to get the terms; the presence of quotes is what turns on exact behavior.
+        let quoted = Self.isQuotedPhrase(rawTrimmed)
+        let trimmed = quoted ? Self.stripQuotes(rawTrimmed) : rawTrimmed
+        // Precision mode: no semantic tier, no prefix-wildcard, results must literally contain the
+        // terms. Triggered by the Exact toggle OR by a quoted query.
+        let isExact = exact || quoted
 
         // No text but active filters: browse the library by date and filter it. This makes
         // "all my dark screenshots from last week" a first-class query with no search terms.
@@ -61,7 +71,7 @@ public final class SearchEngine {
 
         // Path 1: keyword. Everything here contains the query text, so it forms the exact tier.
         var keywordScores: [Int64: Double] = [:]
-        for hit in try store.keywordSearch(trimmed, limit: limit * 4) {
+        for hit in try store.keywordSearch(trimmed, limit: limit * 4, exact: isExact) {
             keywordScores[hit.id] = hit.score
         }
 
@@ -69,19 +79,26 @@ public final class SearchEngine {
         // is what lifts a page that literally reads "ID Card" above a long email that merely
         // repeats the words "insurance" and "card" separately: BM25 rewards raw term frequency,
         // but a contiguous phrase is a much stronger signal that the page is *about* the query.
+        // In precision mode a quoted phrase is not just boosted but REQUIRED: results are filtered
+        // down to the verbatim-phrase matches, so "similar wording" never leaks in.
         let phraseIDs = try store.phraseMatchIDs(trimmed)
+        if isExact && quoted && !phraseIDs.isEmpty {
+            keywordScores = keywordScores.filter { phraseIDs.contains($0.key) }
+        }
         for id in phraseIDs where keywordScores[id] != nil {
             keywordScores[id]! *= phraseBoost
         }
 
-        // Path 2: semantic. Only run it when the query is worth embedding (a real word or
-        // phrase, not a fragment mid-typing). Even then, this sentence embedder assigns a
-        // deceptively high absolute cosine (~0.6) to nearly everything when the query is an
-        // odd token blob like "invoice fathom5", so an absolute floor cannot tell signal from
-        // noise. We instead reject the whole semantic set when its scores are flat: if the best
-        // match barely beats the median, the query has no real neighbors and Related stays empty.
+        // Path 2: semantic. Skipped entirely in precision mode: the user asked for literal matches
+        // only, so fuzzy meaning-based results would be exactly the noise they are trying to avoid.
+        // Otherwise, only run it when the query is worth embedding (a real word or phrase, not a
+        // fragment mid-typing). Even then, this sentence embedder assigns a deceptively high
+        // absolute cosine (~0.6) to nearly everything when the query is an odd token blob like
+        // "invoice fathom5", so an absolute floor cannot tell signal from noise. We instead reject
+        // the whole semantic set when its scores are flat: if the best match barely beats the
+        // median, the query has no real neighbors and Related stays empty.
         var semanticScores: [Int64: Double] = [:]
-        if shouldRunSemantic(for: trimmed), let queryVec = embedder.vector(for: trimmed) {
+        if !isExact, shouldRunSemantic(for: trimmed), let queryVec = embedder.vector(for: trimmed) {
             let matches = try store.topSemanticMatches(queryVec: queryVec, limit: maxRelated, floor: relatedFloor)
             if hasRealSemanticSignal(matches) {
                 for match in matches {
@@ -181,6 +198,19 @@ public final class SearchEngine {
                 tier: h.tier
             )
         }
+    }
+
+    /// Whether the whole query is wrapped in double quotes, i.e. the user asked for a verbatim
+    /// phrase. Requires at least one character between the quotes so a lone `"` or `""` is not
+    /// treated as a phrase.
+    static func isQuotedPhrase(_ s: String) -> Bool {
+        s.count >= 3 && s.hasPrefix("\"") && s.hasSuffix("\"")
+    }
+
+    /// Remove the surrounding double quotes from a quoted phrase, leaving the inner terms.
+    static func stripQuotes(_ s: String) -> String {
+        guard isQuotedPhrase(s) else { return s }
+        return String(s.dropFirst().dropLast()).trimmingCharacters(in: .whitespaces)
     }
 
     /// Whether a query is complete enough to embed for semantic search. A lone short token is

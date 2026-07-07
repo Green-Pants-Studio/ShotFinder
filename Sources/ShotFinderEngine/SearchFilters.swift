@@ -24,6 +24,10 @@ public struct SearchFilters: Sendable, Equatable {
     /// Restrict to a broad file kind (images / PDFs / documents), for when the user remembers
     /// the format. Nil means any kind.
     public var fileKind: FileKind?
+    /// A recognized image content label a screenshot must carry, e.g. "food" or "dog". Nil means
+    /// any content. Unlike the fixed color/kind buckets this is open-vocabulary; the UI populates
+    /// its choices from the labels actually present in the index.
+    public var imageLabel: String?
 
     /// The set of source paths currently enabled. Applied always (disabled sources must never
     /// appear), so it is NOT a user "filter" and does not count toward `isEmpty`. Nil means "no
@@ -37,6 +41,7 @@ public struct SearchFilters: Sendable, Equatable {
         color: ColorBucket? = nil,
         source: String? = nil,
         fileKind: FileKind? = nil,
+        imageLabel: String? = nil,
         allowedSources: Set<String>? = nil
     ) {
         self.capturedAfter = capturedAfter
@@ -45,6 +50,7 @@ public struct SearchFilters: Sendable, Equatable {
         self.color = color
         self.source = source
         self.fileKind = fileKind
+        self.imageLabel = imageLabel
         self.allowedSources = allowedSources
     }
 
@@ -53,7 +59,7 @@ public struct SearchFilters: Sendable, Equatable {
     /// an all-enabled library with no chosen filters still counts as empty (browse mode).
     public var isEmpty: Bool {
         capturedAfter == nil && capturedBefore == nil && uiMode == .any
-            && color == nil && source == nil && fileKind == nil
+            && color == nil && source == nil && fileKind == nil && imageLabel == nil
     }
 
     /// Does one screenshot satisfy every active constraint?
@@ -68,6 +74,7 @@ public struct SearchFilters: Sendable, Equatable {
             if !shot.signals.contains(signal) { return false }
         }
         if let color = color, !color.matches(palette: shot.palette) { return false }
+        if let imageLabel = imageLabel, !shot.imageLabels.contains(imageLabel) { return false }
         return true
     }
 }

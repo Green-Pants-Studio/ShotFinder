@@ -24,5 +24,12 @@ let package = Package(
             name: "ShotFinderApp",
             dependencies: ["ShotFinderEngine"]
         ),
+        .testTarget(
+            name: "ShotFinderEngineTests",
+            dependencies: ["ShotFinderEngine"],
+            linkerSettings: [
+                .linkedLibrary("sqlite3"),
+            ]
+        ),
     ]
 )

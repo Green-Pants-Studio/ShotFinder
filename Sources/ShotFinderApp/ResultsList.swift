@@ -58,13 +58,26 @@ private struct ResultRow: View {
         SnippetExtractor.snippet(from: hit.screenshot.ocrText, query: model.query)
     }
 
+    /// The title line. Prefer the OCR snippet; for a wordless image, fall back to what it depicts
+    /// (recognized labels) so a photo reads as "beach, ocean, sky" instead of "No readable text".
+    private var titleText: String {
+        if !snippet.isEmpty { return snippet }
+        let labels = hit.screenshot.imageLabels
+        return labels.isEmpty ? "No readable text" : labels.prefix(4).joined(separator: ", ")
+    }
+
+    /// Whether the title is a real content line (text or labels) rather than the empty fallback.
+    private var hasTitleContent: Bool {
+        !snippet.isEmpty || !hit.screenshot.imageLabels.isEmpty
+    }
+
     var body: some View {
         HStack(spacing: 12) {
             thumbnail
             VStack(alignment: .leading, spacing: 2) {
-                Text(snippet.isEmpty ? "No readable text" : snippet)
+                Text(titleText)
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(snippet.isEmpty ? .secondary : .primary)
+                    .foregroundStyle(hasTitleContent ? .primary : .secondary)
                     .lineLimit(1)
                 HStack(spacing: 6) {
                     Text(sortDetail)
