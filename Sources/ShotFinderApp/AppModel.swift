@@ -121,8 +121,9 @@ final class AppModel: ObservableObject {
     }
 
     /// The number of labels offered in the Content filter menu. Enough to cover the common
-    /// content in a library without turning the menu into an unscannable wall.
-    private static let contentFilterLabelLimit = 24
+    /// content in a library without turning the menu into an unscannable wall. Nonisolated: it is
+    /// a plain constant read from a background task, so it needs no actor isolation.
+    private nonisolated static let contentFilterLabelLimit = 24
 
     func refreshTopLabels() {
         let store = self.store
