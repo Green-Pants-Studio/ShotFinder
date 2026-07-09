@@ -13,6 +13,12 @@ public enum TextAnalyzer: FileAnalyzer {
     /// beyond this the embedding gets diluted and the index bloats for little recall gain.
     private static let maxCharacters = 20_000
 
+    /// Never read more than this many bytes from disk. A junk-drawer folder can hold a multi-GB
+    /// log or export; reading the whole file just to keep the first 20k chars would exhaust
+    /// memory. We read a bounded prefix (generous multiple of maxCharacters to cover multi-byte
+    /// encodings) and analyze that.
+    private static let maxBytes = 1_000_000
+
     public static func analyze(url: URL) -> AnalyzedImage? {
         guard let raw = readText(url) else { return nil }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -28,24 +34,28 @@ public enum TextAnalyzer: FileAnalyzer {
         )
     }
 
-    /// Read the file as text. RTF is unwrapped to its plain string; everything else is decoded
-    /// as UTF-8 with a lenient fallback so an odd encoding does not lose the whole file.
+    /// Read up to `maxBytes` of the file as text. RTF is unwrapped to its plain string; everything
+    /// else is decoded as UTF-8 with a lenient fallback so an odd encoding does not lose the file.
     private static func readText(_ url: URL) -> String? {
+        guard let data = boundedData(url) else { return nil }
+
         if url.pathExtension.lowercased() == "rtf" {
-            guard let data = try? Data(contentsOf: url),
-                  let attributed = try? NSAttributedString(
-                    data: data,
-                    options: [.documentType: NSAttributedString.DocumentType.rtf],
-                    documentAttributes: nil
-                  )
-            else { return nil }
-            return attributed.string
+            return (try? NSAttributedString(
+                data: data,
+                options: [.documentType: NSAttributedString.DocumentType.rtf],
+                documentAttributes: nil
+            ))?.string
         }
 
-        if let utf8 = try? String(contentsOf: url, encoding: .utf8) {
-            return utf8
-        }
+        if let utf8 = String(data: data, encoding: .utf8) { return utf8 }
         // Fall back to a forgiving encoding for non-UTF-8 text files.
-        return try? String(contentsOf: url, encoding: .isoLatin1)
+        return String(data: data, encoding: .isoLatin1)
+    }
+
+    /// Read at most `maxBytes` from the file without pulling the whole thing into memory.
+    private static func boundedData(_ url: URL) -> Data? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        return try? handle.read(upToCount: maxBytes)
     }
 }

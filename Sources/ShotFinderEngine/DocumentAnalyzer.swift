@@ -39,9 +39,15 @@ public enum DocumentAnalyzer: FileAnalyzer {
         )
     }
 
+    /// The most decompressed bytes we read from one zip entry. A malicious .docx can be a zip bomb
+    /// (a tiny file that inflates to gigabytes); reading the entry unbounded would exhaust memory.
+    /// The findable identity of a document is in its first stretch, so a bounded read is enough.
+    private static let maxEntryBytes = 4_000_000
+
     /// Read a single entry out of a zip container by shelling out to the system `unzip`. Piping
-    /// to stdout (`-p`) avoids writing temp files. Returns nil if the entry is absent or unzip
-    /// fails (e.g. a modern binary .pages bundle).
+    /// to stdout (`-p`) avoids writing temp files. Reads at most `maxEntryBytes` and then kills
+    /// the process, so a decompression bomb cannot fill memory. Returns nil if the entry is absent
+    /// or unzip fails (e.g. a modern binary .pages bundle).
     private static func entry(in url: URL, named entry: String) -> String? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
@@ -54,10 +60,22 @@ public enum DocumentAnalyzer: FileAnalyzer {
         } catch {
             return nil
         }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+
+        // Read up to the cap in chunks; stop and terminate unzip once we have enough or hit EOF.
+        var data = Data()
+        let reader = pipe.fileHandleForReading
+        while data.count < maxEntryBytes {
+            let chunk = reader.readData(ofLength: 65_536)
+            if chunk.isEmpty { break }
+            data.append(chunk)
+        }
+        if process.isRunning { process.terminate() }
+        // Drain any remaining piped output so terminate() does not deadlock on a full pipe buffer.
+        _ = try? reader.readToEnd()
         process.waitUntilExit()
-        guard process.terminationStatus == 0, !data.isEmpty else { return nil }
-        return String(data: data, encoding: .utf8)
+
+        guard !data.isEmpty else { return nil }
+        return String(data: data.prefix(maxEntryBytes), encoding: .utf8)
     }
 
     /// Turn document XML into readable text: keep paragraph/line breaks, drop every tag, and
