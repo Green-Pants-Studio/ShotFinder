@@ -6,7 +6,7 @@ import AppKit
 /// remove folders, toggle each on or off, and see how many items each holds. Downloads and
 /// Desktop are offered as one-click presets since they are the other big folders on most Macs.
 struct SourcesPanel: View {
-    @EnvironmentObject var model: AppModel
+    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
 
     /// A folder awaiting confirmation because it is large enough to be worth a heads-up before

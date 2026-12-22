@@ -5,16 +5,16 @@ import ShotFinderEngine
 /// date, the smart snippet, and match badges in aligned columns. Built for skimming many hits
 /// fast, the complement to the visual grid.
 struct ResultsList: View {
-    @EnvironmentObject var model: AppModel
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-                if !model.exactHits.isEmpty {
-                    section(title: "Exact matches", count: model.exactHits.count, hits: model.exactHits)
+                if !model.exactItems.isEmpty {
+                    section(title: "Exact matches", items: model.exactItems)
                 }
-                if !model.relatedHits.isEmpty {
-                    section(title: "Related", count: model.relatedHits.count, hits: model.relatedHits)
+                if !model.relatedItems.isEmpty {
+                    section(title: "Related", items: model.relatedItems)
                 }
             }
             .padding(.horizontal, 12)
@@ -22,16 +22,16 @@ struct ResultsList: View {
         }
     }
 
-    private func section(title: String, count: Int, hits: [SearchHit]) -> some View {
+    private func section(title: String, items: [DisplayHit]) -> some View {
         Section {
-            ForEach(hits) { hit in
-                ResultRow(hit: hit)
+            ForEach(items) { item in
+                ResultRow(item: item)
                 Divider().opacity(0.4)
             }
         } header: {
             HStack(spacing: 6) {
                 Text(title).font(.system(size: 12, weight: .semibold))
-                Text("\(count)")
+                Text("\(items.count)")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 6)
@@ -47,28 +47,24 @@ struct ResultsList: View {
 }
 
 private struct ResultRow: View {
-    let hit: SearchHit
-    @EnvironmentObject var model: AppModel
-    @ObservedObject private var thumbnails = ThumbnailLoader.shared
+    let item: DisplayHit
+    @Environment(AppModel.self) private var model
     @State private var hovering = false
 
+    private var hit: SearchHit { item.hit }
     private var isSelected: Bool { model.isSelected(hit) }
 
-    private var snippet: String {
-        SnippetExtractor.snippet(from: hit.screenshot.ocrText, query: model.query)
-    }
-
-    /// The title line. Prefer the OCR snippet; for a wordless image, fall back to what it depicts
-    /// (recognized labels) so a photo reads as "beach, ocean, sky" instead of "No readable text".
+    /// The title line. Prefer the precomputed OCR snippet; for a wordless image, fall back to
+    /// what it depicts (recognized labels).
     private var titleText: String {
-        if !snippet.isEmpty { return snippet }
+        if !item.snippet.isEmpty { return item.snippet }
         let labels = hit.screenshot.imageLabels
         return labels.isEmpty ? "No readable text" : labels.prefix(4).joined(separator: ", ")
     }
 
     /// Whether the title is a real content line (text or labels) rather than the empty fallback.
     private var hasTitleContent: Bool {
-        !snippet.isEmpty || !hit.screenshot.imageLabels.isEmpty
+        !item.snippet.isEmpty || !hit.screenshot.imageLabels.isEmpty
     }
 
     var body: some View {
@@ -123,11 +119,7 @@ private struct ResultRow: View {
     private var thumbnail: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 5).fill(Color(nsColor: .windowBackgroundColor))
-            if let image = thumbnails.thumbnail(for: hit.screenshot.path) {
-                Image(nsImage: image)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-            }
+            ThumbnailImage(path: hit.screenshot.path, maxPixel: 128, contentMode: .fill)
         }
         .frame(width: 64, height: 40)
         .clipShape(RoundedRectangle(cornerRadius: 5))

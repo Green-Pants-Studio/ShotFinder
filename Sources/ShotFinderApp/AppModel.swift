@@ -2,81 +2,105 @@ import Foundation
 import SwiftUI
 import ShotFinderEngine
 
+/// One result ready for the grid/list: the search hit plus a snippet already scored off the
+/// main thread. Cards render this as plain data so typing the next query never re-runs OCR
+/// heuristics across the previous result set.
+struct DisplayHit: Identifiable, Sendable {
+    let hit: SearchHit
+    let snippet: String
+    var id: Int64 { hit.id }
+}
+
 /// The app's single source of truth. Owns the engine, runs indexing and search off the
 /// main thread, and publishes state the SwiftUI views observe.
+///
+/// Uses the Observation framework (`@Observable`) so views only re-render when the specific
+/// properties they read change. With classic `ObservableObject`, every keystroke on `query`
+/// rebuilt every result card — the main cause of progressive typing lag.
 @MainActor
-final class AppModel: ObservableObject {
+@Observable
+final class AppModel {
 
     // Search
-    @Published var query: String = ""
-    @Published var hits: [SearchHit] = []
-    @Published var isSearching = false
-    @Published var lastSearchMillis: Int = 0
+    var query: String = ""
+    /// Raw hits from the engine (kept for selection/drag lookups by id).
+    var hits: [SearchHit] = []
+    /// Exact-tier results with precomputed snippets, for the grid/list.
+    var exactItems: [DisplayHit] = []
+    /// Related-tier results with precomputed snippets, for the grid/list.
+    var relatedItems: [DisplayHit] = []
+    var isSearching = false
+    var lastSearchMillis: Int = 0
 
     // Selection (ids of selected hits, for multi-drag and highlight).
-    @Published var selectedIDs: Set<Int64> = []
+    var selectedIDs: Set<Int64> = []
 
     // How results are laid out: a visual grid or a dense scannable list.
     enum ResultLayout: String { case grid, list }
-    @Published var resultLayout: ResultLayout = .grid
+    var resultLayout: ResultLayout = .grid
 
     // Filters. Changing any of these re-runs the current search.
-    @Published var filters = SearchFilters() {
+    var filters = SearchFilters() {
         didSet { if filters != oldValue { scheduleSearch() } }
     }
 
     // Sort order. Flipping this re-runs the current search immediately (no debounce needed,
     // it is a deliberate click rather than typing).
-    @Published var sortMode: SortMode = .relevance {
+    var sortMode: SortMode = .relevance {
         didSet { if sortMode != oldValue, hasActiveSearch { Task { await runSearch(query, filters: filters) } } }
     }
 
     /// Precision mode. When on, search returns only results that literally contain the query
     /// (no semantic "related" tier, no partial-word matching). A deliberate click, so it re-runs
     /// the current search immediately like the sort control does.
-    @Published var exactSearch = false {
+    var exactSearch = false {
         didSet { if exactSearch != oldValue, hasActiveSearch { Task { await runSearch(query, filters: filters) } } }
     }
 
     // Index
-    @Published var indexedCount: Int = 0
-    @Published var isIndexing = false
-    @Published var indexProgress: Double = 0
-    @Published var indexStatusText: String = ""
+    var indexedCount: Int = 0
+    var isIndexing = false
+    var indexProgress: Double = 0
+    var indexStatusText: String = ""
 
     // Config
-    @Published var embeddingAvailable = false
+    var embeddingAvailable = false
 
     // Library snapshot for the empty-state welcome view.
-    @Published var stats: LibraryStats?
+    var stats: LibraryStats?
 
     // Auto-index
-    @Published var autoIndexEnabled = true {
+    var autoIndexEnabled = true {
         didSet { autoIndexEnabled ? sources.resumeWatching() : sources.pauseWatching() }
     }
 
     // Per-source indexed counts, for the Sources panel.
-    @Published var sourceCounts: [String: Int] = [:]
+    var sourceCounts: [String: Int] = [:]
 
     /// The most common recognized image labels in the library, most frequent first, for the
     /// Content filter menu. Refreshed after indexing so newly recognized content appears.
-    @Published var topLabels: [LabelCount] = []
+    var topLabels: [LabelCount] = []
 
     // Photos (iPhone screenshots via iCloud) as an opt-in source.
-    @Published var photosEnabled = UserDefaults.standard.bool(forKey: "shotfinder.photos.enabled")
-    @Published var isIndexingPhotos = false
-    @Published var photosProgressText = ""
+    var photosEnabled = UserDefaults.standard.bool(forKey: "shotfinder.photos.enabled")
+    var isIndexingPhotos = false
+    var photosProgressText = ""
 
     /// The user's source folders and their filesystem watchers.
     let sources = SourcesManager()
 
-    private let store: IndexStore
-    private let embedder: Embedder
-    private let searchEngine: SearchEngine
-    private let indexer: Indexer
-    private lazy var photosIndexer = PhotosIndexer(store: store, embedder: embedder)
+    // Engine internals are not UI state — keep them off the observation track so mutations
+    // (task handles, progress timestamps) never invalidate views.
+    @ObservationIgnored private let store: IndexStore
+    @ObservationIgnored private let embedder: Embedder
+    @ObservationIgnored private let searchEngine: SearchEngine
+    @ObservationIgnored private let indexer: Indexer
+    @ObservationIgnored private lazy var photosIndexer = PhotosIndexer(store: store, embedder: embedder)
 
-    private var searchTask: Task<Void, Never>?
+    @ObservationIgnored private var searchTask: Task<Void, Never>?
+    /// Last time indexing progress was published to the UI. Throttled so a large scan does not
+    /// flood the main actor with status-bar updates.
+    @ObservationIgnored private var lastProgressPublish = Date.distantPast
 
     init() {
         // The index lives in Application Support, same location the CLI used, so the
@@ -196,7 +220,7 @@ final class AppModel: ObservableObject {
         let currentQuery = query
         let currentFilters = filters
         guard hasActiveSearch else {
-            hits = []
+            clearResults()
             return
         }
         searchTask = Task { [weak self] in
@@ -210,6 +234,14 @@ final class AppModel: ObservableObject {
         }
     }
 
+    private func clearResults() {
+        hits = []
+        exactItems = []
+        relatedItems = []
+        selectedIDs = []
+        isSearching = false
+    }
+
     private func runSearch(_ q: String, filters unscoped: SearchFilters) async {
         isSearching = true
         let engine = searchEngine
@@ -220,13 +252,34 @@ final class AppModel: ObservableObject {
         var filters = unscoped
         filters.allowedSources = visibleSourceKeys
         let start = Date()
-        let results: [SearchHit] = await Task.detached {
-            (try? engine.search(q, filters: filters, sort: sort, exact: exact, limit: 60)) ?? []
+        // Search + snippet extraction both stay off the main actor. Snippet scoring walks every
+        // OCR line with regexes; doing that for 60 hits on the main thread made typing hitch
+        // once results were on screen.
+        let packaged: (hits: [SearchHit], exact: [DisplayHit], related: [DisplayHit]) = await Task.detached {
+            let results = (try? engine.search(q, filters: filters, sort: sort, exact: exact, limit: 60)) ?? []
+            var exact: [DisplayHit] = []
+            var related: [DisplayHit] = []
+            exact.reserveCapacity(results.count)
+            related.reserveCapacity(min(results.count, 24))
+            for hit in results {
+                let item = DisplayHit(
+                    hit: hit,
+                    snippet: SnippetExtractor.snippet(from: hit.screenshot.ocrText, query: q)
+                )
+                if hit.tier == .exact {
+                    exact.append(item)
+                } else {
+                    related.append(item)
+                }
+            }
+            return (results, exact, related)
         }.value
         guard !Task.isCancelled, q == query, unscoped == self.filters, sort == sortMode, exact == exactSearch else { return }
-        hits = results
+        hits = packaged.hits
+        exactItems = packaged.exact
+        relatedItems = packaged.related
         // Drop selections that are no longer in the result set so a drag never grabs a stale hit.
-        let visibleIDs = Set(results.map { $0.id })
+        let visibleIDs = Set(packaged.hits.map { $0.id })
         selectedIDs.formIntersection(visibleIDs)
         lastSearchMillis = Int(Date().timeIntervalSince(start) * 1000)
         isSearching = false
@@ -241,14 +294,6 @@ final class AppModel: ObservableObject {
         (path as NSString).lastPathComponent
     }
 
-    // MARK: - Tiered results for the UI
-
-    /// Hits whose text contains the query. Shown first, under an "Exact matches" header.
-    var exactHits: [SearchHit] { hits.filter { $0.tier == .exact } }
-
-    /// Semantically similar hits with no shared text. Shown under a "Related" header.
-    var relatedHits: [SearchHit] { hits.filter { $0.tier == .related } }
-
     // MARK: - Indexing
 
     /// Index every enabled source, one folder at a time, showing which folder is being scanned
@@ -259,6 +304,7 @@ final class AppModel: ObservableObject {
         isIndexing = true
         indexProgress = 0
         indexStatusText = quiet ? "Checking for new files..." : "Scanning..."
+        lastProgressPublish = .distantPast
 
         let indexer = self.indexer
         let folders = sources.enabledURLs
@@ -274,6 +320,12 @@ final class AppModel: ObservableObject {
                     Task { @MainActor in
                         guard let self else { return }
                         let done = progress.processed + progress.skipped
+                        let finished = progress.total > 0 && done >= progress.total
+                        let now = Date()
+                        // ~10 UI updates/sec is enough for a progress label; anything more just
+                        // steals main-thread time from typing and scrolling during a big scan.
+                        guard finished || now.timeIntervalSince(self.lastProgressPublish) >= 0.1 else { return }
+                        self.lastProgressPublish = now
                         self.indexProgress = progress.total > 0 ? Double(done) / Double(progress.total) : 0
                         self.indexStatusText = "\(name): \(done) / \(progress.total)"
                     }

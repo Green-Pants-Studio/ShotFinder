@@ -6,7 +6,7 @@ import ShotFinderEngine
 /// than a database you query. Stats collapse to one quiet line, suggestions sit under the field,
 /// and the guidance tip stays light.
 struct WelcomeView: View {
-    @EnvironmentObject var model: AppModel
+    @Environment(AppModel.self) private var model
 
     /// Starter searches. Broad, common screenshot content so at least a few will hit most
     /// libraries. Tapping one fills the search field and runs it.

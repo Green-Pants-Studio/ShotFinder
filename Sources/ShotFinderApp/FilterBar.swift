@@ -4,10 +4,11 @@ import ShotFinderEngine
 /// The row of filter controls under the search field: date range, light/dark UI, and color.
 /// Editing any control mutates `model.filters`, which re-runs the search automatically.
 struct FilterBar: View {
-    @EnvironmentObject var model: AppModel
+    @Environment(AppModel.self) private var model
 
     var body: some View {
-        HStack(spacing: 10) {
+        @Bindable var model = model
+        return HStack(spacing: 10) {
             datePicker
             uiModePicker
             colorPicker
