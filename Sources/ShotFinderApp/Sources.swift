@@ -18,16 +18,18 @@ struct Source: Identifiable, Codable, Equatable {
 /// enabled source. Kept separate from indexing/search so `AppModel` composes it rather than
 /// growing another responsibility.
 @MainActor
-final class SourcesManager: ObservableObject {
+@Observable
+final class SourcesManager {
 
-    @Published private(set) var sources: [Source]
+    private(set) var sources: [Source]
 
     /// Fired (debounced by each watcher) when any enabled source changes on disk, so the owner
     /// can kick off an incremental re-index.
-    var onChange: (() -> Void)?
+    @ObservationIgnored var onChange: (() -> Void)?
 
-    private var watchers: [String: FolderWatcher] = [:]
-    private let defaultsKey = "shotfinder.sources.v1"
+    @ObservationIgnored private var watchers: [String: FolderWatcher] = [:]
+    @ObservationIgnored private let defaultsKey = "shotfinder.sources.v1"
+    @ObservationIgnored private var watchingPaused = false
 
     init() {
         self.sources = SourcesManager.load(key: defaultsKey)
@@ -76,8 +78,6 @@ final class SourcesManager: ObservableObject {
     }
 
     // MARK: - Watchers
-
-    private var watchingPaused = false
 
     /// Stop all watchers (auto-index turned off). Re-enabled by `resumeWatching`.
     func pauseWatching() {

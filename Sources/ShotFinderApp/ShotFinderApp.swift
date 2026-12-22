@@ -9,14 +9,14 @@ extension Notification.Name {
 @main
 struct ShotFinderApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
-    @StateObject private var model = AppModel()
+    @State private var model = AppModel()
     @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
         // The primary window: a full search experience.
         Window("ShotFinder", id: "main") {
             ContentView()
-                .environmentObject(model)
+                .environment(model)
                 .onReceive(NotificationCenter.default.publisher(for: .shotFinderActivate)) { _ in
                     openWindow(id: "main")
                     NSApp.activate(ignoringOtherApps: true)
@@ -27,7 +27,7 @@ struct ShotFinderApp: App {
         // The menu-bar entry: a quick way to pop open search from anywhere.
         MenuBarExtra("ShotFinder", systemImage: "magnifyingglass.circle.fill") {
             MenuBarView()
-                .environmentObject(model)
+                .environment(model)
         }
         .menuBarExtraStyle(.window)
     }
@@ -54,7 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 /// Compact popover from the menu bar: search field plus a button to open the full window.
 struct MenuBarView: View {
-    @EnvironmentObject var model: AppModel
+    @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {

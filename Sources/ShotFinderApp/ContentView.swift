@@ -2,11 +2,12 @@ import SwiftUI
 import ShotFinderEngine
 
 struct ContentView: View {
-    @EnvironmentObject var model: AppModel
+    @Environment(AppModel.self) private var model
     @FocusState private var searchFocused: Bool
     @State private var showSources = false
 
     var body: some View {
+        @Bindable var model = model
         VStack(spacing: 0) {
             // The search field is ALWAYS mounted here, at a single stable position, so it is
             // never destroyed and focus/keystrokes can never be dropped when results appear.
@@ -29,7 +30,8 @@ struct ContentView: View {
         .background(WindowFrameSaver(autosaveName: "ShotFinderMainWindow").frame(width: 0, height: 0))
         .onAppear { searchFocused = true }
         .sheet(isPresented: $showSources) {
-            SourcesPanel().environmentObject(model)
+            SourcesPanel()
+                .environment(model)
         }
         // Spacebar previews the selected result (Quick Look), like Finder. Ignored while the
         // search field is focused so it still types a space there, and only acts on a single
@@ -47,6 +49,7 @@ struct ContentView: View {
     /// touch larger and softer to feel like the app's hero; once searching, it settles into a
     /// compact bar. Only its styling changes, never its identity.
     private var searchBar: some View {
+        @Bindable var model = model
         let hero = !model.hasActiveSearch
         return HStack(spacing: 11) {
             Image(systemName: "magnifyingglass")
@@ -60,7 +63,7 @@ struct ContentView: View {
             if !model.query.isEmpty {
                 Button {
                     model.query = ""
-                    model.hits = []
+                    model.scheduleSearch()
                 } label: {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
                 }
@@ -99,7 +102,8 @@ struct ContentView: View {
 
     /// A thin bar above the results with the count and the sort toggle.
     private var resultsHeader: some View {
-        HStack {
+        @Bindable var model = model
+        return HStack {
             Text("\(model.hits.count) results")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
@@ -148,17 +152,14 @@ struct ContentView: View {
 
     /// Grid vs list. Icon-only segmented control to keep the header compact.
     private var layoutToggle: some View {
-        Picker("", selection: layoutBinding) {
+        @Bindable var model = model
+        return Picker("", selection: $model.resultLayout) {
             Image(systemName: "square.grid.2x2").tag(AppModel.ResultLayout.grid)
             Image(systemName: "list.bullet").tag(AppModel.ResultLayout.list)
         }
         .pickerStyle(.segmented)
         .fixedSize()
         .help("Switch between grid and list view")
-    }
-
-    private var layoutBinding: Binding<AppModel.ResultLayout> {
-        Binding(get: { model.resultLayout }, set: { model.resultLayout = $0 })
     }
 
     private var noResults: some View {

@@ -2,36 +2,36 @@ import SwiftUI
 import ShotFinderEngine
 
 struct ResultsGrid: View {
-    @EnvironmentObject var model: AppModel
+    @Environment(AppModel.self) private var model
 
     private let columns = [GridItem(.adaptive(minimum: 200, maximum: 260), spacing: 14)]
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 18, pinnedViews: [.sectionHeaders]) {
-                if !model.exactHits.isEmpty {
-                    section(title: "Exact matches", count: model.exactHits.count, hits: model.exactHits)
+                if !model.exactItems.isEmpty {
+                    section(title: "Exact matches", items: model.exactItems)
                 }
-                if !model.relatedHits.isEmpty {
-                    section(title: "Related", count: model.relatedHits.count, hits: model.relatedHits)
+                if !model.relatedItems.isEmpty {
+                    section(title: "Related", items: model.relatedItems)
                 }
             }
             .padding(16)
         }
     }
 
-    private func section(title: String, count: Int, hits: [SearchHit]) -> some View {
+    private func section(title: String, items: [DisplayHit]) -> some View {
         Section {
             LazyVGrid(columns: columns, spacing: 14) {
-                ForEach(hits) { hit in
-                    ResultCard(hit: hit)
+                ForEach(items) { item in
+                    ResultCard(item: item)
                 }
             }
         } header: {
             HStack(spacing: 6) {
                 Text(title)
                     .font(.system(size: 12, weight: .semibold))
-                Text("\(count)")
+                Text("\(items.count)")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 6)
@@ -47,15 +47,11 @@ struct ResultsGrid: View {
 }
 
 struct ResultCard: View {
-    let hit: SearchHit
-    @EnvironmentObject var model: AppModel
-    @ObservedObject private var thumbnails = ThumbnailLoader.shared
+    let item: DisplayHit
+    @Environment(AppModel.self) private var model
     @State private var hovering = false
 
-    private var thumbnail: NSImage? {
-        thumbnails.thumbnail(for: hit.screenshot.path)
-    }
-
+    private var hit: SearchHit { item.hit }
     private var isSelected: Bool { model.isSelected(hit) }
 
     var body: some View {
@@ -140,19 +136,11 @@ struct ResultCard: View {
     private var thumbnailView: some View {
         ZStack {
             Rectangle().fill(Color(nsColor: .windowBackgroundColor))
-            if let thumbnail {
-                Image(nsImage: thumbnail)
-                    .resizable()
-                    .aspectRatio(contentMode: isPortrait ? .fit : .fill)
-            } else if let icon = placeholderIcon {
-                // Text and document files have no renderable page image; show a kind icon
-                // instead of an endless spinner.
-                Image(systemName: icon)
-                    .font(.system(size: 34, weight: .light))
-                    .foregroundStyle(.secondary)
-            } else {
-                ProgressView().controlSize(.small)
-            }
+            ThumbnailImage(
+                path: hit.screenshot.path,
+                contentMode: isPortrait ? .fit : .fill,
+                placeholderIcon: placeholderIcon
+            )
         }
         // Pin the width to the card so a fitted portrait (phone) thumbnail can never report an
         // intrinsic size that widens the grid cell and makes the whole grid scroll sideways.
@@ -195,6 +183,7 @@ struct ResultCard: View {
             // The smart snippet is the title now: it says what the screenshot IS, which the
             // filename never did. Two lines so a route or heading is not cut off mid-phrase.
             // For a wordless image, the recognized labels take that role instead.
+            // Snippet is precomputed when the search finishes — never re-scored on each keystroke.
             Text(titleText)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(hasTitleContent ? .primary : .secondary)
@@ -259,22 +248,18 @@ struct ResultCard: View {
         hit.screenshot.capturedAt.formatted(.dateTime.year().month(.abbreviated).day())
     }
 
-    /// The smart one-liner: the most informative line of OCR, biased toward the query.
-    private var snippet: String {
-        SnippetExtractor.snippet(from: hit.screenshot.ocrText, query: model.query)
-    }
-
-    /// The title line. Prefer the OCR snippet; for a wordless image, fall back to what it depicts
-    /// (recognized labels) so a photo reads as "beach, ocean, sky" instead of "No readable text".
+    /// The title line. Prefer the precomputed OCR snippet; for a wordless image, fall back to
+    /// what it depicts (recognized labels) so a photo reads as "beach, ocean, sky" instead of
+    /// "No readable text".
     private var titleText: String {
-        if !snippet.isEmpty { return snippet }
+        if !item.snippet.isEmpty { return item.snippet }
         let labels = hit.screenshot.imageLabels
         return labels.isEmpty ? "No readable text" : labels.prefix(5).joined(separator: ", ")
     }
 
     /// Whether the title is real content (text or labels) rather than the empty fallback.
     private var hasTitleContent: Bool {
-        !snippet.isEmpty || !hit.screenshot.imageLabels.isEmpty
+        !item.snippet.isEmpty || !hit.screenshot.imageLabels.isEmpty
     }
 }
 

@@ -5,41 +5,49 @@ import PDFKit
 import Photos
 
 /// Loads and caches downsampled thumbnails. Screenshots are large (2000px+), so we never
-/// load them full-size into a grid. This decodes a small thumbnail on a background queue
-/// and caches it, keeping scrolling smooth even across a result set of dozens of images.
+/// load them full-size into a grid. Decode happens off the main actor; each SwiftUI view keeps
+/// its own `@State` image so finishing one decode never re-renders every other card.
 @MainActor
-final class ThumbnailLoader: ObservableObject {
+final class ThumbnailLoader {
     static let shared = ThumbnailLoader()
 
     private let cache = NSCache<NSString, NSImage>()
-    private var inFlight: Set<String> = []
+    /// In-flight loads coalesced by path so a fast scroll does not decode the same file twice.
+    private var inFlight: [String: Task<NSImage?, Never>] = [:]
 
     private init() {
         cache.countLimit = 400
+        // ~80MB of decoded thumbnails is plenty for a session; older entries drop under pressure.
+        cache.totalCostLimit = 80 * 1024 * 1024
     }
 
-    func thumbnail(for path: String, maxPixel: CGFloat = 320) -> NSImage? {
+    /// Immediate cache hit, if any. Safe to call from a view body.
+    func cached(for path: String) -> NSImage? {
+        cache.object(forKey: path as NSString)
+    }
+
+    /// Load (or await an in-flight load of) a downsampled thumbnail for `path`.
+    func image(for path: String, maxPixel: CGFloat = 320) async -> NSImage? {
         if let cached = cache.object(forKey: path as NSString) {
             return cached
         }
-        load(path: path, maxPixel: maxPixel)
-        return nil
-    }
-
-    private func load(path: String, maxPixel: CGFloat) {
-        guard !inFlight.contains(path) else { return }
-        inFlight.insert(path)
-
-        Task.detached(priority: .userInitiated) {
-            let image = Self.downsample(path: path, maxPixel: maxPixel)
-            await MainActor.run {
-                self.inFlight.remove(path)
-                if let image {
-                    self.cache.setObject(image, forKey: path as NSString)
-                    self.objectWillChange.send()
-                }
-            }
+        if let existing = inFlight[path] {
+            return await existing.value
         }
+
+        let task = Task.detached(priority: .userInitiated) {
+            Self.downsample(path: path, maxPixel: maxPixel)
+        }
+        inFlight[path] = task
+        let image = await task.value
+        inFlight[path] = nil
+
+        if let image {
+            // Cost ≈ RGBA bytes of the decoded thumbnail so NSCache can evict by memory, not just count.
+            let cost = max(1, Int(image.size.width * image.size.height * 4))
+            cache.setObject(image, forKey: path as NSString, cost: cost)
+        }
+        return image
     }
 
     private nonisolated static func downsample(path: String, maxPixel: CGFloat) -> NSImage? {
@@ -95,5 +103,41 @@ final class ThumbnailLoader: ObservableObject {
         let scale = maxPixel / max(box.width, box.height)
         let size = NSSize(width: box.width * scale, height: box.height * scale)
         return page.thumbnail(of: size, for: .mediaBox)
+    }
+}
+
+/// Renders one thumbnail with local state. Only this view updates when its image arrives —
+/// unlike a shared `ObservableObject`, sibling cards are left alone.
+struct ThumbnailImage: View {
+    let path: String
+    var maxPixel: CGFloat = 320
+    var contentMode: ContentMode = .fill
+    /// SF Symbol shown when the path cannot produce a bitmap (text/docs).
+    var placeholderIcon: String? = nil
+
+    @State private var image: NSImage?
+
+    var body: some View {
+        ZStack {
+            if let image {
+                Image(nsImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: contentMode)
+            } else if let placeholderIcon {
+                Image(systemName: placeholderIcon)
+                    .font(.system(size: 34, weight: .light))
+                    .foregroundStyle(.secondary)
+            } else {
+                ProgressView().controlSize(.small)
+            }
+        }
+        .task(id: path) {
+            // Show a cache hit immediately without awaiting; otherwise wait for decode.
+            if let cached = ThumbnailLoader.shared.cached(for: path) {
+                image = cached
+                return
+            }
+            image = await ThumbnailLoader.shared.image(for: path, maxPixel: maxPixel)
+        }
     }
 }
